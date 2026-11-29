@@ -11,6 +11,8 @@ use App\Models\User;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Schema;
 use Carbon\Carbon;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Support\Str;
@@ -27,6 +29,76 @@ class ScanSpxController extends Controller
     {
         $user = Auth::user();
         return ($user && ($user->id_pengguna == 4 || strtolower($user->role) === 'admin'));
+    }
+
+    /**
+     * Helper Method: Cek Aturan Biaya Scan (Admin ID 4 Gratis vs Pengguna & Kontak Terverifikasi Rp 1.000)
+     */
+    private function getScanBillingInfo($customer): array
+    {
+        if (!$customer) {
+            return [
+                'is_admin_free'      => false,
+                'is_chargeable_user' => false,
+                'biaya_scan'         => 0,
+                'billing_note'       => 'User tidak terautentikasi.',
+            ];
+        }
+
+        $userId = (int) $customer->id_pengguna;
+
+        // 1. Cek Admin User ID 4 -> Tidak wajib bayar 1000
+        if ($userId === 4) {
+            return [
+                'is_admin_free'      => true,
+                'is_chargeable_user' => false,
+                'biaya_scan'         => 0,
+                'billing_note'       => 'Mode Admin (ID #4): Gratis Biaya Scan (Rp 0)',
+            ];
+        }
+
+        // 2. Cek data Nama, No HP, dan Email di tabel Pengguna
+        $noHpUser = trim((string) ($customer->no_wa ?? $customer->no_hp ?? ''));
+        $namaUser = trim((string) ($customer->nama_lengkap ?? ''));
+        $emailUser = trim((string) ($customer->email ?? ''));
+
+        $hasPenggunaData = ($namaUser !== '' && $noHpUser !== '' && $emailUser !== '');
+
+        // 3. Cek data Nama, No HP, dan Email di tabel kontaks
+        $hasKontakData = Kontak::where(function ($q) use ($userId, $noHpUser, $emailUser, $namaUser) {
+                $q->where('user_id', $userId)
+                  ->orWhere('id_Pengguna', $userId);
+
+                if ($noHpUser !== '') {
+                    $q->orWhere('no_hp', $noHpUser);
+                }
+                if ($emailUser !== '') {
+                    $q->orWhere('email', $emailUser);
+                }
+                if ($namaUser !== '') {
+                    $q->orWhere('nama', $namaUser);
+                }
+            })
+            ->whereNotNull('nama')->where('nama', '!=', '')
+            ->whereNotNull('no_hp')->where('no_hp', '!=', '')
+            ->whereNotNull('email')->where('email', '!=', '')
+            ->exists();
+
+        if ($hasPenggunaData && $hasKontakData) {
+            return [
+                'is_admin_free'      => false,
+                'is_chargeable_user' => true,
+                'biaya_scan'         => 1000,
+                'billing_note'       => 'Biaya Scan: Rp 1.000 / resi berhasil (Pengguna & Kontak Terverifikasi)',
+            ];
+        }
+
+        return [
+            'is_admin_free'      => false,
+            'is_chargeable_user' => false,
+            'biaya_scan'         => 0,
+            'billing_note'       => 'Lengkapi Nama, No. HP & Email di Pengguna dan Kontak terlebih dahulu.',
+        ];
     }
 
     /**
@@ -52,7 +124,7 @@ class ScanSpxController extends Controller
         $kontakIds = Kontak::where('user_id', $userId)->pluck('id')->toArray();
 
         // Filter: Ambil yang user_id-nya cocok, ATAU kontak_id-nya ada di dalam daftar kontak miliknya
-        $query->where(function($q) use ($userId, $kontakIds) {
+        $query->where(function ($q) use ($userId, $kontakIds) {
             $q->where('user_id', $userId);
 
             if (!empty($kontakIds)) {
@@ -107,17 +179,24 @@ class ScanSpxController extends Controller
     {
         $customer = Auth::user();
         $todays_scans = $this->getTodaysScans();
+        $billing = $this->getScanBillingInfo($customer);
 
         return response()->json([
             'success' => true,
             'data' => [
-                'customer_name' => $customer->nama_lengkap,
-                'customer_phone' => $customer->no_wa ?? $customer->no_hp ?? '',
-                'saldo' => $customer->saldo,
-                'saldo_format' => number_format($customer->saldo, 0, ',', '.'),
-                'todays_count' => $todays_scans->count(),
-                'recent_scans' => $todays_scans,
-                'is_admin' => $this->isAdmin()
+                'user_id'            => (int) $customer->id_pengguna,
+                'customer_name'      => $customer->nama_lengkap,
+                'customer_phone'     => $customer->no_wa ?? $customer->no_hp ?? '',
+                'customer_email'     => $customer->email ?? '',
+                'saldo'              => $customer->saldo,
+                'saldo_format'       => number_format($customer->saldo, 0, ',', '.'),
+                'todays_count'       => $todays_scans->count(),
+                'recent_scans'       => $todays_scans,
+                'is_admin'           => $this->isAdmin(),
+                'is_admin_free'      => $billing['is_admin_free'],
+                'is_chargeable_user' => $billing['is_chargeable_user'],
+                'biaya_scan'         => $billing['biaya_scan'],
+                'billing_note'       => $billing['billing_note'],
             ]
         ]);
     }
@@ -132,9 +211,20 @@ class ScanSpxController extends Controller
         ]);
 
         $customer = Auth::user();
-        $biayaScan = 1000;
+        $billing = $this->getScanBillingInfo($customer);
 
-        if ($customer->saldo < $biayaScan) {
+        // Jika bukan Admin ID 4 dan data Pengguna & Kontak belum lengkap, tolak scan
+        if (!$billing['is_admin_free'] && !$billing['is_chargeable_user']) {
+            return response()->json([
+                'success' => false,
+                'message' => $billing['billing_note'],
+                'type'    => 'error'
+            ], 422);
+        }
+
+        $biayaScan = (int) $billing['biaya_scan']; // 0 untuk Admin ID 4, 1000 untuk user terverifikasi
+
+        if ($biayaScan > 0 && $customer->saldo < $biayaScan) {
             return response()->json([
                 'success' => false,
                 'message' => 'Saldo tidak mencukupi! Sisa saldo Anda: Rp ' . number_format($customer->saldo, 0, ',', '.'),
@@ -142,20 +232,35 @@ class ScanSpxController extends Controller
             ], 400);
         }
 
-        $resi = $request->input('resi_number');
+        $resi = strtoupper(trim($request->input('resi_number')));
         $package = null;
 
         try {
             DB::transaction(function () use ($customer, $resi, $biayaScan, &$package) {
-                $customer->decrement('saldo', $biayaScan);
+                if ($biayaScan > 0) {
+                    $customer->decrement('saldo', $biayaScan);
+                }
 
-                $package = ScannedPackage::create([
-                    'user_id' => $customer->id_pengguna,
-                    'kontak_id' => null, // HARUS NULL AGAR MENGGUNAKAN NAMA PROFIL USER
+                $payload = [
+                    'user_id'     => $customer->id_pengguna,
+                    'kontak_id'   => null, // HARUS NULL AGAR MENGGUNAKAN NAMA PROFIL USER
                     'resi_number' => $resi,
-                    'status' => 'Proses Pickup',
-                ]);
+                    'status'      => 'Proses Pickup',
+                ];
+
+                if (Schema::hasColumn('scanned_packages', 'biaya_scan')) {
+                    $payload['biaya_scan'] = $biayaScan;
+                }
+
+                $package = ScannedPackage::create($payload);
             });
+
+            Log::info('Scan SPX Mobile berhasil', [
+                'user_id'    => $customer->id_pengguna,
+                'resi'       => $resi,
+                'biaya_scan' => $biayaScan,
+                'saldo_sisa' => $customer->fresh()->saldo,
+            ]);
 
             $message = $customer->nama_lengkap . ' telah scan resi baru: ' . $resi;
             $url = route('admin.spx_scans.index', ['search' => $resi]);
@@ -163,26 +268,30 @@ class ScanSpxController extends Controller
 
             $todays_scans = $this->getTodaysScans();
 
+            $successMessage = $biayaScan > 0
+                ? 'Resi berhasil didaftarkan! Saldo terpotong Rp ' . number_format($biayaScan, 0, ',', '.')
+                : 'Resi berhasil didaftarkan! (Gratis Admin ID #4)';
+
             return response()->json([
                 'success' => true,
-                'message' => 'Resi berhasil didaftarkan! Saldo terpotong Rp ' . number_format($biayaScan, 0, ',', '.'),
+                'message' => $successMessage,
                 'data' => [
                     'current_saldo' => number_format($customer->fresh()->saldo, 0, ',', '.'),
-                    'package' => $package,
-                    'todays_count' => $todays_scans->count(),
-                    'recent_scans' => $todays_scans
+                    'package'       => $package,
+                    'todays_count'  => $todays_scans->count(),
+                    'recent_scans'  => $todays_scans
                 ]
             ]);
 
         } catch (\Exception $e) {
+            Log::error('Gagal storeSpxScan: ' . $e->getMessage());
             return response()->json([
                 'success' => false,
                 'message' => 'Terjadi kesalahan sistem saat memproses saldo.',
-                'error' => $e->getMessage()
+                'error'   => $e->getMessage()
             ], 500);
         }
     }
-
 
     /**
      * 4. Membuat surat jalan.
@@ -222,7 +331,7 @@ class ScanSpxController extends Controller
         ]);
     }
 
- /**
+    /**
      * 5. Mengunduh Surat Jalan dalam format PDF.
      */
     public function downloadSuratJalan($kode_surat_jalan)
@@ -262,16 +371,15 @@ class ScanSpxController extends Controller
         ];
 
         // 3. INJEKSI PAKSA KE DALAM OBJECT SURAT JALAN
-        // Apapun cara file Blade memanggil datanya, pasti akan terjawab!
-        $suratJalan->kontak = $customerObj; // Jaga-jaga jika Blade pakai $suratJalan->kontak->nama
-        $suratJalan->user = $customerObj;   // Jaga-jaga jika Blade pakai $suratJalan->user->nama_lengkap
-        $suratJalan->pengirim_nama = $nama; // Jaga-jaga jika pakai $suratJalan->pengirim_nama
+        $suratJalan->kontak = $customerObj;
+        $suratJalan->user = $customerObj;
+        $suratJalan->pengirim_nama = $nama;
 
         // 4. GENERATE PDF
         $pdf = Pdf::loadView('customer.scan.surat-jalan-pdf', [
             'suratJalan' => $suratJalan,
             'scans' => $scans,
-            'customer' => $customerObj // Jaga-jaga jika Blade murni memanggil $customer->nama
+            'customer' => $customerObj
         ]);
 
         // --- Notifikasi Telegram ke Anda ---
@@ -283,7 +391,6 @@ class ScanSpxController extends Controller
         // --- SUSUN TEKS LENGKAP UNTUK PUSH NOTIFICATION ---
         $namaNotif = $customerObj->nama ?? 'Pengguna';
 
-        // Ambil maksimal 3 resi agar pop-up di HP tidak terlalu panjang/terpotong
         $resiText = "";
         $hitung = 0;
         foreach ($scans as $pkg) {
@@ -360,17 +467,98 @@ class ScanSpxController extends Controller
     }
 
     /**
-     * 8. Menghapus data scan dari database.
+     * 8. Menghapus data scan dari database + otomatis kembalikan saldo aplikasi.
      */
-    public function destroy($resi_number)
+    public function destroy(Request $request, $resi_number = null)
     {
-        $query = ScannedPackage::where('resi_number', $resi_number);
+        $resi = strtoupper(trim((string) ($resi_number ?? $request->input('resi_number'))));
+
+        if ($resi === '') {
+            return response()->json([
+                'success' => false,
+                'message' => 'Nomor resi wajib diisi.',
+            ], 422);
+        }
+
+        $customer = Auth::user();
+        $query = ScannedPackage::where('resi_number', $resi);
         $this->applyUserFilter($query);
 
-        $scan = $query->firstOrFail();
-        $scan->delete();
+        $scan = $query->first();
 
-        return response()->json(['success' => true, 'message' => 'Data scan berhasil dihapus.']);
+        if (!$scan) {
+            return response()->json([
+                'success' => false,
+                'message' => "Resi {$resi} tidak ditemukan.",
+            ], 404);
+        }
+
+        if (!empty($scan->surat_jalan_id)) {
+            return response()->json([
+                'success' => false,
+                'message' => "Resi {$resi} sudah masuk Surat Jalan sehingga tidak dapat dihapus.",
+            ], 422);
+        }
+
+        $refundAmount = 0;
+
+        try {
+            DB::transaction(function () use ($scan, $customer, &$refundAmount) {
+                $ownerId = (int) ($scan->user_id ?? $customer->id_pengguna);
+
+                // Admin ID 4 tidak dipotong saldo saat scan, jadi refund = 0
+                if ($ownerId === 4) {
+                    $refundAmount = 0;
+                } elseif (isset($scan->biaya_scan)) {
+                    $refundAmount = (int) $scan->biaya_scan;
+                } else {
+                    $refundAmount = 1000;
+                }
+
+                if ($refundAmount > 0) {
+                    $targetUser = User::where('id_pengguna', $ownerId)
+                        ->lockForUpdate()
+                        ->first();
+
+                    if ($targetUser) {
+                        $targetUser->increment('saldo', $refundAmount);
+                    }
+                }
+
+                $scan->delete();
+            });
+
+            Log::info('Hapus resi SPX & refund saldo otomatis', [
+                'user_id'       => $customer->id_pengguna,
+                'resi'          => $resi,
+                'refund_amount' => $refundAmount,
+                'saldo_akhir'   => $customer->fresh()->saldo,
+            ]);
+
+            $todays_scans = $this->getTodaysScans();
+
+            $msg = $refundAmount > 0
+                ? "Resi {$resi} berhasil dihapus. Saldo Rp " . number_format($refundAmount, 0, ',', '.') . " telah dikembalikan."
+                : "Resi {$resi} berhasil dihapus.";
+
+            return response()->json([
+                'success' => true,
+                'message' => $msg,
+                'data'    => [
+                    'current_saldo' => number_format($customer->fresh()->saldo, 0, ',', '.'),
+                    'refund_amount' => $refundAmount,
+                    'todays_count'  => $todays_scans->count(),
+                    'recent_scans'  => $todays_scans,
+                ]
+            ]);
+        } catch (\Exception $e) {
+            Log::error('Gagal hapus resi SPX: ' . $e->getMessage());
+            return response()->json([
+                'success' => false,
+                'message' => 'Terjadi kesalahan saat menghapus resi dan mengembalikan saldo.',
+                'error'   => $e->getMessage(),
+            ], 500);
+        }
     }
 
     /**
@@ -408,7 +596,7 @@ class ScanSpxController extends Controller
         return $query->latest()->get();
     }
 
-   /**
+    /**
      * 11. Mengambil daftar Riwayat Surat Jalan beserta resi di dalamnya.
      */
     public function historySuratJalan()
@@ -463,7 +651,6 @@ class ScanSpxController extends Controller
 
         $waktu = \Carbon\Carbon::parse($suratJalan->created_at)->timezone('Asia/Jakarta')->format('d-m-Y H:i:s');
 
-        // Link Google Maps (Ambil dari Surat Jalan, jika kosong ambil dari Profil Pengguna)
         $userDB = \App\Models\User::where('id_pengguna', $suratJalan->user_id)->first();
         $lat = $suratJalan->latitude ?? ($userDB->latitude ?? null);
         $lng = $suratJalan->longitude ?? ($userDB->longitude ?? null);
@@ -473,13 +660,11 @@ class ScanSpxController extends Controller
             $googleMapsUrl = "<a href='https://www.google.com/maps?q={$lat},{$lng}'>Buka di Google Maps 🌍</a>";
         }
 
-        // Ambil daftar resi
         $resiList = "";
         foreach ($scans as $pkg) {
             $resiList .= "▪️ <code>{$pkg->resi_number}</code>\n";
         }
 
-        // Format Pesan Teks Telegram (Lengkap seperti Email)
         $pesan = "🚨 <b>SURAT JALAN (SPX MOBILE) DIUNDUH</b> 🚨\n\n";
         $pesan .= "Telah diproses surat jalan oleh <b>{$namaPengirim}</b>.\n\n";
 
@@ -510,7 +695,7 @@ class ScanSpxController extends Controller
         }
     }
 
-   /**
+    /**
      * Mengirim Notifikasi LENGKAP Surat Jalan ke Email (SPX Mobile)
      */
     private function _sendEmailSuratJalanLengkap($suratJalan, $scans, $customerObj)
@@ -554,15 +739,13 @@ class ScanSpxController extends Controller
 
         try {
             Mail::html($htmlBody, function ($message) use ($suratJalan) {
-                // Kirim ke Admin
                 $message->to('salafy1995@gmail.com')
                         ->subject("Surat Jalan (SPX Mobile) - {$suratJalan->kode_surat_jalan}");
 
-                // PANCING EMAIL DARI DATABASE
                 if ($suratJalan->user_id) {
                     $userDB = \App\Models\User::where('id_pengguna', $suratJalan->user_id)->first();
                     if ($userDB && !empty($userDB->email)) {
-                        $message->cc($userDB->email); // CC ke email Pelanggan/Agen
+                        $message->cc($userDB->email);
                     }
                 }
             });
@@ -571,13 +754,13 @@ class ScanSpxController extends Controller
         }
     }
 
-   /**
+    /**
      * Mengirim Push Notification Pop-up ke HP User via Expo Token + Ke Admin
      */
     private function _sendExpoPushNotification($title, $body, $suratJalan)
     {
         $messages = [];
-        $tokens_terkirim = []; // Array untuk mencegah duplikasi (jika admin tes fitur sendiri)
+        $tokens_terkirim = [];
 
         // 1. Ambil data Customer (yang melakukan scan)
         if ($suratJalan->user_id) {
@@ -596,10 +779,7 @@ class ScanSpxController extends Controller
         // 2. Ambil data ADMIN SANCAKA (ID Pengguna: 4)
         $adminDB = \App\Models\User::where('id_pengguna', 4)->first();
         if ($adminDB && !empty($adminDB->expo_token)) {
-            // Pastikan Admin belum dimasukkan ke array (agar notif tidak dobel di HP Admin)
             if (!in_array($adminDB->expo_token, $tokens_terkirim)) {
-
-                // Tambahkan penanda "[INFO ADMIN]" agar Anda tahu ini dari pelanggan
                 $adminTitle = "Tembusan Admin: " . $title;
 
                 $messages[] = [
@@ -611,10 +791,8 @@ class ScanSpxController extends Controller
             }
         }
 
-        // 3. Jika tidak ada token sama sekali yang valid, batalkan
         if (empty($messages)) return;
 
-        // 4. Kirim Push Notification secara Massal (Bulk) ke Expo
         try {
             \Illuminate\Support\Facades\Http::withHeaders([
                 'Accept' => 'application/json',
@@ -624,5 +802,4 @@ class ScanSpxController extends Controller
             \Illuminate\Support\Facades\Log::error("Expo Push Error: " . $e->getMessage());
         }
     }
-
 }
