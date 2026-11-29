@@ -354,7 +354,8 @@ Route::prefix('seller')->group(function () {
         Route::get('/scan-spx/filter', [ScanSpxController::class, 'getHistory']); // Filter by periode
         Route::post('/scan-spx/store', [ScanSpxController::class, 'storeSpxScan']); // Proses scan & potong saldo
         Route::put('/scan-spx/{resi}', [ScanSpxController::class, 'update']); // Edit status
-        Route::delete('/scan-spx/{resi}', [ScanSpxController::class, 'destroy']); // Hapus resi
+        Route::delete('/scan-spx/{resi}', [ScanSpxController::class, 'destroy']); // Hapus resi (DELETE)
+        Route::post('/scan-spx/delete', [ScanSpxController::class, 'destroy']); // Hapus resi + refund saldo (POST dari Mobile)
 
         Route::post('/suratjalan/create', [ScanSpxController::class, 'createSuratJalan']); // Cetak SJ
 
