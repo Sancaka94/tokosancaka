@@ -9,17 +9,13 @@ Route::middleware(['auth:sanctum', VerifyMobileAppClient::class])
     ->prefix('mobile/email')
     ->group(function () {
 
-        // Jalur Baca & Update (Maks 60 request per menit per user)
         Route::middleware('throttle:60,1')->group(function () {
             Route::get('/status', [EmailController::class, 'status']);
+            Route::post('/save-push-token', [EmailController::class, 'savePushToken']);
             Route::get('/fetch', [EmailController::class, 'fetch']);
             Route::get('/search-users', [EmailController::class, 'searchUsers']);
-
-            // Kunci {id} hanya angka agar path lain tidak salah masuk ke show() & membuka koneksi IMAP
             Route::get('/{id}', [EmailController::class, 'show'])->whereNumber('id');
             Route::put('/{id}', [EmailController::class, 'update'])->whereNumber('id');
-
-            // Menggunakan POST agar aman menerima array `ids` dari React Native
             Route::post('/delete', [EmailController::class, 'destroy']);
         });
 
