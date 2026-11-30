@@ -22,8 +22,14 @@ return [
     | Set to 'false' [boolean] to disable this functionality.
     |
     */
-    'default' => [// account identifier
-            'host'           => env('IMAP_HOST', env('IMAP_ACCOUNT_DEFAULT_HOST', 'server4.hostdata.id')),
+    'default' => env('IMAP_DEFAULT_ACCOUNT', 'default'),
+
+    'date_format' => 'd-M-Y',
+
+    'accounts' => [
+
+        'default' => [
+            'host'           => env('IMAP_HOST', env('IMAP_ACCOUNT_DEFAULT_HOST', '127.0.0.1')),
             'port'           => env('IMAP_PORT', env('IMAP_ACCOUNT_DEFAULT_PORT', 993)),
             'protocol'       => env('IMAP_PROTOCOL', env('IMAP_ACCOUNT_DEFAULT_PROTOCOL', 'imap')),
             'encryption'     => env('IMAP_ENCRYPTION', env('IMAP_ACCOUNT_DEFAULT_ENCRYPTION', 'ssl')),
@@ -41,69 +47,6 @@ return [
             "extensions"     => []
         ],
 
-    /*
-    |--------------------------------------------------------------------------
-    | Default date format
-    |--------------------------------------------------------------------------
-    |
-    | The default date format is used to convert any given Carbon::class object into a valid date string.
-    | These are currently known working formats: "d-M-Y", "d-M-y", "d M y"
-    |
-    */
-    'date_format' => 'd-M-Y',
-
-    /*
-    |--------------------------------------------------------------------------
-    | Available IMAP accounts
-    |--------------------------------------------------------------------------
-    |
-    | Please list all IMAP accounts which you are planning to use within the
-    | array below.
-    |
-    */
-   'accounts' => [
-
-        'default' => [// account identifier
-            // Sesuaikan nama env() di bawah ini dengan nama di file .env Anda
-            'host'  => env('IMAP_ACCOUNT_DEFAULT_HOST', '127.0.0.1'),
-            'port'  => env('IMAP_ACCOUNT_DEFAULT_PORT', 993),
-            'protocol'  => env('IMAP_ACCOUNT_DEFAULT_PROTOCOL', 'imap'),
-            'encryption'    => env('IMAP_ACCOUNT_DEFAULT_ENCRYPTION', false),
-            'validate_cert' => env('IMAP_ACCOUNT_DEFAULT_VALIDATE_CERT', false),
-            'username' => env('IMAP_ACCOUNT_DEFAULT_USERNAME', 'admin@tokosancaka.com'),
-            'password' => env('IMAP_ACCOUNT_DEFAULT_PASSWORD', ''),
-            'authentication' => env('IMAP_AUTHENTICATION', null),
-            'proxy' => [
-                'socket' => null,
-                'request_fulluri' => false,
-                'username' => null,
-                'password' => null,
-            ],
-            "timeout" => 30,
-            "extensions" => []
-        ],
-
-        /*
-        'gmail' => [ // account identifier
-            'host' => 'imap.gmail.com',
-            'port' => 993,
-            'encryption' => 'ssl',
-            'validate_cert' => true,
-            'username' => 'example@gmail.com',
-            'password' => 'PASSWORD',
-            'authentication' => 'oauth',
-        ],
-
-        'another' => [ // account identifier
-            'host' => '',
-            'port' => 993,
-            'encryption' => false,
-            'validate_cert' => true,
-            'username' => '',
-            'password' => '',
-            'authentication' => null,
-        ]
-        */
     ],
 
     /*
