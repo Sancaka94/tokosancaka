@@ -58,11 +58,14 @@ class EmailController extends Controller
     {
         $user = Auth::user();
 
-        if (!$user || !$user->hasWebmail()) {
+        if (!$user || (method_exists($user, 'hasWebmail') ? !$user->hasWebmail() : empty($user->webmail_email))) {
             throw new \Exception('Akun Anda belum terhubung dengan alamat email @tokosancaka.com.');
         }
 
-        $mailPassword = $user->getDecryptedWebmailPassword();
+        $mailPassword = method_exists($user, 'getDecryptedWebmailPassword')
+            ? $user->getDecryptedWebmailPassword()
+            : ($user->webmail_password ? Crypt::decryptString($user->webmail_password) : null);
+
         if (empty($mailPassword)) {
             throw new \Exception('Kredensial password email tidak valid atau gagal didekripsi.');
         }
@@ -90,11 +93,14 @@ class EmailController extends Controller
     {
         $user = Auth::user();
 
-        if (!$user || !$user->hasWebmail()) {
+        if (!$user || (method_exists($user, 'hasWebmail') ? !$user->hasWebmail() : empty($user->webmail_email))) {
             throw new \Exception('Akun Anda belum memiliki konfigurasi email pengirim (@tokosancaka.com).');
         }
 
-        $mailPassword = $user->getDecryptedWebmailPassword();
+        $mailPassword = method_exists($user, 'getDecryptedWebmailPassword')
+            ? $user->getDecryptedWebmailPassword()
+            : ($user->webmail_password ? Crypt::decryptString($user->webmail_password) : null);
+
         if (empty($mailPassword)) {
             throw new \Exception('Kredensial SMTP email tidak valid.');
         }
@@ -110,20 +116,22 @@ class EmailController extends Controller
         ]);
     }
 
+    /**
+     * Cek Status Webmail User
+     */
     public function status(Request $request)
-{
-    $user = $request->user();
+    {
+        $user = $request->user();
 
-    // Pastikan mengambil webmail_email dari database atau fallback ke format username@tokosancaka.com
-    $webmailEmail = $user->webmail_email ?? ($user->username ? $user->username . '@tokosancaka.com' : 'admin@tokosancaka.com');
-    $hasWebmail = !empty($user->webmail_email) || !empty($user->email);
+        $webmailEmail = $user->webmail_email ?? ($user->username ? $user->username . '@tokosancaka.com' : '');
+        $hasWebmail = !empty($user->webmail_email);
 
-    return response()->json([
-        'success' => true,
-        'has_webmail' => true, // Paksa true jika sudah memiliki akun webmail aktif
-        'webmail_email' => $webmailEmail,
-    ]);
-}
+        return $this->jsonResponse([
+            'success'       => true,
+            'has_webmail'   => $hasWebmail,
+            'webmail_email' => $webmailEmail,
+        ]);
+    }
 
     /**
      * Registrasi / Pembuatan Akun Webmail Baru (@tokosancaka.com) dari Aplikasi Android
@@ -171,9 +179,12 @@ class EmailController extends Controller
         $plainPassword = $validated['password'];
         $quotaMb = (int) config('services.directadmin.default_quota', 500);
 
+        $userIdCol = property_exists($user, 'id_pengguna') ? 'id_pengguna' : 'id';
+        $userIdVal = $user->id_pengguna ?? $user->id;
+
         $exists = DB::table('Pengguna')
             ->where('webmail_email', $fullEmail)
-            ->where('id_pengguna', '!=', $user->id_pengguna ?? $user->id)
+            ->where($userIdCol, '!=', $userIdVal)
             ->exists();
 
         if ($exists) {
@@ -184,7 +195,7 @@ class EmailController extends Controller
         }
 
         Log::info('LOG LOG: [MOBILE API] Memulai registrasi mailbox webmail baru.', [
-            'user_id'       => Auth::id(),
+            'user_id'       => $userIdVal,
             'webmail_email' => $fullEmail,
         ]);
 
@@ -243,7 +254,7 @@ class EmailController extends Controller
             $user->save();
 
             Log::info('LOG LOG: [MOBILE API] Registrasi mailbox webmail sukses.', [
-                'user_id'       => Auth::id(),
+                'user_id'       => $userIdVal,
                 'webmail_email' => $fullEmail,
             ]);
 
@@ -256,7 +267,7 @@ class EmailController extends Controller
 
         } catch (\Throwable $e) {
             Log::error('LOG LOG: [MOBILE API] Registrasi Webmail Error.', [
-                'user_id' => Auth::id(),
+                'user_id' => $userIdVal,
                 'email'   => $fullEmail,
                 'error'   => $e->getMessage(),
             ]);
@@ -276,16 +287,14 @@ class EmailController extends Controller
         $folder = (string) $request->query('folder', 'inbox');
         $search = trim((string) $request->query('search', ''));
         $page   = max(1, (int) $request->query('page', 1));
+        $userId = Auth::id();
 
         Log::info('LOG LOG: [MOBILE API] Memuat daftar email.', [
-            'user_id' => Auth::id(),
+            'user_id' => $userId,
             'folder'  => $folder,
             'page'    => $page
         ]);
 
-        // =========================================================
-        // SKENARIO 1: KOTAK MASUK (MURNI DARI IMAP SERVER PER USER)
-        // =========================================================
         if ($folder === 'inbox') {
             ini_set('memory_limit', '512M');
             $client = null;
@@ -326,8 +335,7 @@ class EmailController extends Controller
                     return strtotime($b['created_at']) - strtotime($a['created_at']);
                 });
 
-                // Cache jumlah belum dibaca 15 detik agar pagination tidak membebani IMAP & firewall
-                $unreadCacheKey = 'sancakamail_unread_' . Auth::id();
+                $unreadCacheKey = 'sancakamail_unread_' . $userId;
                 if ($page === 1) {
                     $unreadCount = $inboxFolder->query()->unseen()->count();
                     Cache::put($unreadCacheKey, $unreadCount, now()->addSeconds(15));
@@ -349,7 +357,7 @@ class EmailController extends Controller
                 ]);
 
             } catch (\Throwable $e) {
-                Log::error('LOG LOG: [MOBILE API] IMAP Fetch Error', ['user_id' => Auth::id(), 'error' => $e->getMessage()]);
+                Log::error('LOG LOG: [MOBILE API] IMAP Fetch Error', ['user_id' => $userId, 'error' => $e->getMessage()]);
                 return $this->jsonResponse([
                     'success' => false,
                     'message' => 'Gagal terhubung ke IMAP: ' . $e->getMessage()
@@ -359,16 +367,12 @@ class EmailController extends Controller
             }
         }
 
-        // =========================================================
-        // SKENARIO 2: BERBINTANG (GABUNGAN DARI IMAP & LOKAL DB)
-        // =========================================================
         if ($folder === 'starred') {
             $client = null;
             try {
                 $emails = [];
 
-                // A. Ambil dari DB Lokal (Pesan Terkirim yang dibintangi)
-                $localQuery = Email::where('user_id', Auth::id())->where('is_starred', true);
+                $localQuery = Email::where('user_id', $userId)->where('is_starred', true);
                 if (!empty($search)) {
                     $safeSearch = addcslashes($search, '%_');
                     $localQuery->where(function ($q) use ($safeSearch) {
@@ -394,7 +398,6 @@ class EmailController extends Controller
                     ];
                 }
 
-                // B. Ambil dari IMAP Server (Pesan Inbox yang dibintangi)
                 try {
                     $client = $this->getUserImapClient();
                     $inboxFolder = $client->getFolder('INBOX');
@@ -425,17 +428,15 @@ class EmailController extends Controller
                         ];
                     }
                 } catch (\Throwable $e) {
-                    Log::error('LOG LOG: [MOBILE API] IMAP Starred Fetch Error', ['user_id' => Auth::id(), 'error' => $e->getMessage()]);
+                    Log::error('LOG LOG: [MOBILE API] IMAP Starred Fetch Error', ['user_id' => $userId, 'error' => $e->getMessage()]);
                 } finally {
                     $this->safeDisconnectImap($client);
                 }
 
-                // C. Urutkan gabungan berdasarkan waktu terbaru
                 usort($emails, function ($a, $b) {
                     return strtotime($b['created_at']) - strtotime($a['created_at']);
                 });
 
-                // D. Manual Pagination untuk hasil gabungan
                 $total = count($emails);
                 $perPage = 15;
                 $lastPage = (int) ceil($total / $perPage);
@@ -462,13 +463,10 @@ class EmailController extends Controller
             }
         }
 
-        // =========================================================
-        // SKENARIO 3: KOTAK TERKIRIM & LAINNYA (MURNI DB LOKAL)
-        // =========================================================
         $allowedFolders = ['sent', 'trash', 'drafts'];
         $targetFolder = in_array($folder, $allowedFolders, true) ? $folder : 'sent';
 
-        $query = Email::where('user_id', Auth::id())->where('folder', $targetFolder);
+        $query = Email::where('user_id', $userId)->where('folder', $targetFolder);
 
         if (!empty($search)) {
             $safeSearch = addcslashes($search, '%_');
@@ -494,16 +492,16 @@ class EmailController extends Controller
     }
 
     /**
-     * Mengambil detail isi email (Baca Pesan untuk WebView di Expo)
+     * Mengambil detail isi email (Baca Pesan untuk WebView di Expo dengan HTTPS Aman)
      */
     public function show(Request $request, $id)
     {
-        $source = $request->query('source'); // Opsional hint dari frontend ('local' atau 'imap')
-        Log::info('LOG LOG: [MOBILE API] Melihat detail email.', ['user_id' => Auth::id(), 'email_id' => $id]);
+        $source = $request->query('source');
+        $userId = Auth::id();
+        Log::info('LOG LOG: [MOBILE API] Melihat detail email.', ['user_id' => $userId, 'email_id' => $id]);
 
-        // Cek DB Lokal Dulu (kecuali jika explicitly diminta dari IMAP)
         if ($source !== 'imap') {
-            $localEmail = Email::where('user_id', Auth::id())->find($id);
+            $localEmail = Email::where('user_id', $userId)->find($id);
 
             if ($localEmail) {
                 if (is_null($localEmail->read_at)) {
@@ -516,7 +514,6 @@ class EmailController extends Controller
             }
         }
 
-        // Cek Server IMAP Milik User Login
         $client = null;
         try {
             ini_set('memory_limit', '512M');
@@ -531,7 +528,7 @@ class EmailController extends Controller
 
             if (!$message->hasFlag('SEEN')) {
                 $message->setFlag('SEEN');
-                Cache::forget('sancakamail_unread_' . Auth::id());
+                Cache::forget('sancakamail_unread_' . $userId);
             }
 
             $htmlBody = $message->getHTMLBody();
@@ -541,9 +538,7 @@ class EmailController extends Controller
                 : (!empty(trim((string) $textBody)) ? nl2br(e($textBody)) : '');
 
             $attachmentsArr = [];
-            $userId = Auth::id();
             $safeUid = (int) $id;
-
             $attachments = $message->getAttachments();
 
             foreach ($attachments as $attachment) {
@@ -552,14 +547,12 @@ class EmailController extends Controller
                     $mime = $attachment->getMimeType() ?? 'application/octet-stream';
                     $contentId = $attachment->getContentId();
                     $cleanCid = $contentId ? str_replace(['<', '>'], '', $contentId) : null;
-
                     $disposition = strtolower($attachment->getDisposition() ?? 'attachment');
 
                     $extension = pathinfo($name, PATHINFO_EXTENSION);
                     $filenameWithoutExt = pathinfo($name, PATHINFO_FILENAME);
                     $cleanName = Str::slug($filenameWithoutExt, '_') . ($extension ? '.' . strtolower($extension) : '');
 
-                    // Isolasi folder lampiran per user_id agar tidak bentrok antar akun
                     $folderPath = 'public/email_attachments/' . $userId . '/' . $safeUid;
                     $absoluteFolderPath = storage_path('app/' . $folderPath);
 
@@ -578,7 +571,7 @@ class EmailController extends Controller
                         Storage::put($path, $fileContent);
                         @chmod($absoluteFilePath, 0644);
 
-                        if (strtolower($extension) === 'pdf') {
+                        if (strtolower($extension) === 'pdf' && class_exists(\Imagick::class)) {
                             try {
                                 $pdfAbsPath = storage_path('app/' . $path);
                                 $thumbAbsPath = storage_path('app/' . $thumbRelPath);
@@ -604,11 +597,12 @@ class EmailController extends Controller
                         }
                     }
 
-                    $fileUrl = asset('storage/email_attachments/' . $userId . '/' . $safeUid . '/' . $cleanName);
+                    // Gunakan secure_url agar mutlak HTTPS di WebView Android
+                    $fileUrl = secure_url('storage/email_attachments/' . $userId . '/' . $safeUid . '/' . $cleanName);
                     $thumbUrl = str_starts_with($mime, 'image/') ? $fileUrl : null;
 
                     if (strtolower($extension) === 'pdf' && Storage::exists($thumbRelPath)) {
-                        $thumbUrl = asset('storage/email_attachments/' . $userId . '/' . $safeUid . '/' . $thumbName);
+                        $thumbUrl = secure_url('storage/email_attachments/' . $userId . '/' . $safeUid . '/' . $thumbName);
                     }
 
                     if ($cleanCid && str_contains($body, 'cid:' . $cleanCid)) {
@@ -657,7 +651,7 @@ class EmailController extends Controller
             ]);
 
         } catch (\Throwable $e) {
-            Log::error('LOG LOG: [MOBILE API] IMAP Show Detail Error', ['user_id' => Auth::id(), 'error' => $e->getMessage(), 'line' => $e->getLine()]);
+            Log::error('LOG LOG: [MOBILE API] IMAP Show Detail Error', ['user_id' => $userId, 'error' => $e->getMessage(), 'line' => $e->getLine()]);
             return $this->jsonResponse([
                 'success' => false,
                 'message' => 'Gagal memuat isi pesan: ' . $e->getMessage()
@@ -668,7 +662,7 @@ class EmailController extends Controller
     }
 
     /**
-     * Mengirim Email (via SMTP Server Dinamis per User, mendukung multipart/form-data dari Expo DocumentPicker/ImagePicker)
+     * Mengirim Email (via SMTP Server Dinamis per User)
      */
     public function send(Request $request)
     {
@@ -696,7 +690,6 @@ class EmailController extends Controller
                         ->subject($subject)
                         ->from($senderEmail, $senderName);
 
-                // Sertakan User-Agent & X-Mailer agar server tujuan & firewall tidak menganggap email ini bot
                 $headers = $message->getHeaders();
                 $headers->addTextHeader('User-Agent', self::MOBILE_USER_AGENT);
                 $headers->addTextHeader('X-Mailer', 'Sancaka Mail Mobile App');
@@ -740,14 +733,15 @@ class EmailController extends Controller
     }
 
     /**
-     * Fitur Update (Bintang & Pindah Folder) - Mendukung IMAP & Lokal
+     * Fitur Update (Bintang & Pindah Folder) - IMAP & Lokal
      */
     public function update(Request $request, $id)
     {
         $source = $request->input('source');
+        $userId = Auth::id();
 
         if ($source !== 'imap') {
-            $localEmail = Email::where('user_id', Auth::id())->find($id);
+            $localEmail = Email::where('user_id', $userId)->find($id);
 
             if ($localEmail) {
                 if ($request->has('is_starred')) {
@@ -770,7 +764,7 @@ class EmailController extends Controller
                 return $this->jsonResponse(['success' => true, 'message' => 'Status bintang diperbarui.']);
             }
         } catch (\Exception $e) {
-            Log::error('LOG LOG: [MOBILE API] IMAP Flag Error', ['user_id' => Auth::id(), 'error' => $e->getMessage()]);
+            Log::error('LOG LOG: [MOBILE API] IMAP Flag Error', ['user_id' => $userId, 'error' => $e->getMessage()]);
             return $this->jsonResponse(['success' => false, 'message' => $e->getMessage()], 500);
         } finally {
             $this->safeDisconnectImap($client);
@@ -817,7 +811,7 @@ class EmailController extends Controller
     }
 
     /**
-     * Menghapus email (Mendukung hapus satuan maupun masal)
+     * Menghapus email (Satuan / Massal)
      */
     public function destroy(Request $request)
     {
@@ -828,10 +822,10 @@ class EmailController extends Controller
 
         $deletedCount = 0;
         $folder = $request->folder;
+        $userId = Auth::id();
 
         $client = null;
         try {
-            // === JALUR 1: HAPUS DI SERVER IMAP (KHUSUS INBOX) ===
             if ($folder === 'inbox') {
                 ini_set('memory_limit', '512M');
                 $client = $this->getUserImapClient();
@@ -849,11 +843,9 @@ class EmailController extends Controller
                     }
                 }
 
-                Cache::forget('sancakamail_unread_' . Auth::id());
-            }
-            // === JALUR 2: HAPUS DI DATABASE LOKAL (TERKIRIM, BERBINTANG, DLL) ===
-            else {
-                $deletedCount = Email::where('user_id', Auth::id())
+                Cache::forget('sancakamail_unread_' . $userId);
+            } else {
+                $deletedCount = Email::where('user_id', $userId)
                                      ->whereIn('id', $request->ids)
                                      ->delete();
             }
@@ -864,7 +856,7 @@ class EmailController extends Controller
             ]);
 
         } catch (\Throwable $e) {
-            Log::error('LOG LOG: [MOBILE API] Hapus Email Error.', ['user_id' => Auth::id(), 'error' => $e->getMessage(), 'line' => $e->getLine()]);
+            Log::error('LOG LOG: [MOBILE API] Hapus Email Error.', ['user_id' => $userId, 'error' => $e->getMessage(), 'line' => $e->getLine()]);
             return $this->jsonResponse([
                 'success' => false,
                 'message' => 'Gagal menghapus: ' . $e->getMessage()
@@ -875,15 +867,13 @@ class EmailController extends Controller
     }
 
     /**
-     * Simpan atau perbarui Expo Push Token milik pengguna login
-     * POST /api/mobile/email/save-push-token
+     * Simpan / Perbarui Expo Push Token
      */
     public function savePushToken(Request $request)
     {
         try {
             $user = $request->user();
             if (!$user) {
-                Log::warning('LOG LOG: [PUSH TOKEN] Akses ditolak, user tidak terautentikasi.');
                 return response()->json([
                     'success' => false,
                     'message' => 'Sesi tidak valid.',
@@ -897,49 +887,30 @@ class EmailController extends Controller
                     'max:255',
                     'regex:/^(ExponentPushToken|ExpoPushToken)\[[A-Za-z0-9\-_]+\]$/',
                 ],
-            ], [
-                'push_token.required' => 'Push token wajib dikirim.',
-                'push_token.regex'    => 'Format Expo Push Token tidak valid.',
             ]);
 
             $tokenValue = trim($validated['push_token']);
-            $userId     = $user->id_pengguna ?? $user->id;
+            $userId = $user->id_pengguna ?? $user->id;
 
-            // Hapus token yang sama dari akun lain jika perangkat berpindah akun
             \App\Models\User::where('push_token', $tokenValue)
                 ->where('id_pengguna', '!=', $userId)
                 ->update(['push_token' => null]);
 
-            // Simpan token ke akun pengguna saat ini
             $user->push_token = $tokenValue;
             $user->save();
 
-            Log::info('LOG LOG: [PUSH TOKEN] Expo Push Token berhasil disimpan untuk Sancaka Mail.', [
+            Log::info('LOG LOG: [PUSH TOKEN] Expo Push Token berhasil disimpan.', [
                 'user_id'    => $userId,
-                'email'      => $user->email ?? null,
                 'push_token' => substr($tokenValue, 0, 26) . '...',
-                'ip'         => $request->ip(),
             ]);
 
             return response()->json([
                 'success' => true,
                 'message' => 'Expo Push Token berhasil didaftarkan.',
             ]);
-        } catch (\Illuminate\Validation\ValidationException $e) {
-            Log::warning('LOG LOG: [PUSH TOKEN] Validasi token gagal.', [
-                'errors' => $e->errors(),
-                'ip'     => $request->ip(),
-            ]);
-
-            return response()->json([
-                'success' => false,
-                'message' => 'Format token notifikasi tidak valid.',
-                'errors'  => $e->errors(),
-            ], 422);
         } catch (\Throwable $e) {
             Log::error('LOG LOG: [PUSH TOKEN] Gagal menyimpan Expo Push Token.', [
                 'error' => $e->getMessage(),
-                'line'  => $e->getLine(),
             ]);
 
             return response()->json([
@@ -948,5 +919,4 @@ class EmailController extends Controller
             ], 500);
         }
     }
-
 }
