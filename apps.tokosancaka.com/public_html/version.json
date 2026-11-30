@@ -1,126 +1,126 @@
 {
-    "version": "1.0.0.6240",
-    "last_update": "21 Nov 2026 11:51",
+    "version": "1.0.0.6290",
+    "last_update": "29 Nov 2026 20:48",
     "commits": [
         {
-            "hash": "e616f2e4c",
-            "date": "2026-11-21 11:51:23 +0700",
-            "author": "Server Bot",
-            "message": "Update System"
-        },
-        {
-            "hash": "ca410cc71",
-            "date": "2026-11-21 11:43:00 +0700",
+            "hash": "18bd36472",
+            "date": "2026-11-29 18:57:05 +0700",
             "author": "Sancaka94",
-            "message": "Auto commit"
+            "message": "Auto update"
         },
         {
-            "hash": "99d370e9c",
-            "date": "2026-11-21 11:21:54 +0700",
+            "hash": "b182bea45",
+            "date": "2026-11-29 18:51:14 +0700",
             "author": "Sancaka94",
-            "message": "Auto commit"
+            "message": "Auto update"
         },
         {
-            "hash": "b454b836c",
-            "date": "2026-11-20 20:57:47 +0700",
-            "author": "Server Bot",
-            "message": "Auto Bump Version"
-        },
-        {
-            "hash": "377907cdd",
-            "date": "2026-11-20 20:57:46 +0700",
-            "author": "Server Bot",
-            "message": "Update System"
-        },
-        {
-            "hash": "f9786c719",
-            "date": "2026-11-20 20:39:39 +0700",
-            "author": "Server Bot",
-            "message": "Auto Bump Version"
-        },
-        {
-            "hash": "a56dde557",
-            "date": "2026-11-20 20:32:10 +0700",
-            "author": "Server Bot",
-            "message": "Auto Bump Version"
-        },
-        {
-            "hash": "5cab26094",
-            "date": "2026-11-20 20:32:07 +0700",
-            "author": "Server Bot",
-            "message": "Update System"
-        },
-        {
-            "hash": "fa88e198b",
-            "date": "2026-11-15 15:30:55 +0700",
+            "hash": "2ba7bd75f",
+            "date": "2026-11-28 12:14:23 +0700",
             "author": "Sancaka94",
-            "message": "Auto commit"
+            "message": "Auto update"
         },
         {
-            "hash": "c451fa50d",
-            "date": "2026-11-15 15:25:09 +0700",
+            "hash": "1d9685c91",
+            "date": "2026-11-28 12:12:36 +0700",
             "author": "Sancaka94",
-            "message": "Auto commit"
+            "message": "Auto update"
         },
         {
-            "hash": "1985ab119",
-            "date": "2026-11-15 15:17:31 +0700",
+            "hash": "f3c9420bb",
+            "date": "2026-11-28 12:03:02 +0700",
             "author": "Sancaka94",
-            "message": "Auto commit"
+            "message": "Auto update"
         },
         {
-            "hash": "44cbeec24",
-            "date": "2026-11-15 15:06:07 +0700",
+            "hash": "6ded2d530",
+            "date": "2026-11-28 11:32:12 +0700",
             "author": "Sancaka94",
-            "message": "Auto commit"
+            "message": "Auto update"
         },
         {
-            "hash": "085889030",
-            "date": "2026-11-15 14:49:24 +0700",
+            "hash": "33ea8ab4c",
+            "date": "2026-11-28 11:26:35 +0700",
             "author": "Sancaka94",
-            "message": "Auto commit"
+            "message": "Auto update"
         },
         {
-            "hash": "802b1d1a6",
-            "date": "2026-11-11 22:13:25 +0700",
+            "hash": "7f8810b1a",
+            "date": "2026-11-28 11:26:15 +0700",
             "author": "Sancaka94",
-            "message": "Auto commit"
+            "message": "Auto update"
         },
         {
-            "hash": "1783f93d7",
-            "date": "2026-11-11 21:41:41 +0700",
+            "hash": "fd9091d58",
+            "date": "2026-11-24 10:20:06 +0700",
             "author": "Sancaka94",
-            "message": "Auto commit"
+            "message": "Auto update"
         },
         {
-            "hash": "6eab190dd",
-            "date": "2026-11-11 21:29:54 +0700",
+            "hash": "8b5a2503e",
+            "date": "2026-11-24 10:04:35 +0700",
             "author": "Sancaka94",
-            "message": "Auto commit"
+            "message": "Auto update"
         },
         {
-            "hash": "d29fa3c20",
-            "date": "2026-11-11 21:26:25 +0700",
+            "hash": "f8ced4672",
+            "date": "2026-11-24 09:42:54 +0700",
             "author": "Sancaka94",
-            "message": "Auto commit"
+            "message": "Auto update"
         },
         {
-            "hash": "b8ea8f502",
-            "date": "2026-11-11 20:14:15 +0700",
+            "hash": "3e599695a",
+            "date": "2026-11-24 09:32:42 +0700",
             "author": "Sancaka94",
-            "message": "Auto commit"
+            "message": "Auto update"
         },
         {
-            "hash": "18fab7035",
-            "date": "2026-11-11 20:06:58 +0700",
+            "hash": "4faf3f049",
+            "date": "2026-11-23 09:18:16 +0700",
             "author": "Sancaka94",
-            "message": "Auto commit"
+            "message": "Auto update"
         },
         {
-            "hash": "66cc0eeab",
-            "date": "2026-11-11 10:38:12 +0700",
+            "hash": "8ab78471c",
+            "date": "2026-11-23 09:14:35 +0700",
             "author": "Sancaka94",
-            "message": "Auto commit"
+            "message": "Auto update"
+        },
+        {
+            "hash": "069517749",
+            "date": "2026-11-23 09:12:57 +0700",
+            "author": "Sancaka94",
+            "message": "Auto update"
+        },
+        {
+            "hash": "ebd26d4fd",
+            "date": "2026-11-23 09:08:30 +0700",
+            "author": "Sancaka94",
+            "message": "Auto update"
+        },
+        {
+            "hash": "ddf6cf6bd",
+            "date": "2026-11-23 09:02:20 +0700",
+            "author": "Sancaka94",
+            "message": "Auto update"
+        },
+        {
+            "hash": "f3ab699e0",
+            "date": "2026-11-23 08:58:02 +0700",
+            "author": "Sancaka94",
+            "message": "Auto update"
+        },
+        {
+            "hash": "0c1d5ccb7",
+            "date": "2026-11-23 08:55:58 +0700",
+            "author": "Sancaka94",
+            "message": "Auto update"
+        },
+        {
+            "hash": "d5134d17e",
+            "date": "2026-11-23 08:48:48 +0700",
+            "author": "Sancaka94",
+            "message": "Auto update"
         }
     ]
 }
