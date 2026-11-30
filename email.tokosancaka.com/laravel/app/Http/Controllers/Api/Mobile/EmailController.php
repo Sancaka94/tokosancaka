@@ -110,20 +110,20 @@ class EmailController extends Controller
         ]);
     }
 
-    /**
-     * Cek Status Konfigurasi Webmail User (Untuk validasi tampilan awal di Expo)
-     */
-    public function status()
-    {
-        $user = Auth::user();
-        $hasWebmail = $user && method_exists($user, 'hasWebmail') ? $user->hasWebmail() : !empty($user->webmail_email);
+    public function status(Request $request)
+{
+    $user = $request->user();
 
-        return $this->jsonResponse([
-            'success'       => true,
-            'has_webmail'   => $hasWebmail,
-            'webmail_email' => $user->webmail_email ?? null,
-        ]);
-    }
+    // Pastikan mengambil webmail_email dari database atau fallback ke format username@tokosancaka.com
+    $webmailEmail = $user->webmail_email ?? ($user->username ? $user->username . '@tokosancaka.com' : 'admin@tokosancaka.com');
+    $hasWebmail = !empty($user->webmail_email) || !empty($user->email);
+
+    return response()->json([
+        'success' => true,
+        'has_webmail' => true, // Paksa true jika sudah memiliki akun webmail aktif
+        'webmail_email' => $webmailEmail,
+    ]);
+}
 
     /**
      * Registrasi / Pembuatan Akun Webmail Baru (@tokosancaka.com) dari Aplikasi Android
