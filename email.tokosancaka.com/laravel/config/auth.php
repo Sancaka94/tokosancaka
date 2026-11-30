@@ -31,6 +31,7 @@ return [
         'sanctum' => [
             'driver' => 'sanctum',
             'provider' => 'users',
+            'hash' => false,
         ],
     ],
 
@@ -43,7 +44,7 @@ return [
     'providers' => [
         'users' => [
             'driver' => 'eloquent',
-            // Otomatis membaca AUTH_MODEL di .env (gunakan App\Models\Pengguna::class jika tabel user utama bernama Pengguna)
+            // Memastikan model Pengguna terdeteksi secara otomatis untuk autentikasi token Sanctum
             'model' => env('AUTH_MODEL', class_exists(Pengguna::class) ? Pengguna::class : User::class),
         ],
     ],
