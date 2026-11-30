@@ -537,9 +537,16 @@ class EmailController extends Controller
                 ? $htmlBody
                 : (!empty(trim((string) $textBody)) ? nl2br(e($textBody)) : '');
 
-            $attachmentsArr = [];
+           $attachmentsArr = [];
             $safeUid = (int) $id;
             $attachments = $message->getAttachments();
+
+            // Ubah direktori ke public/assets/email/{userId}/{safeUid}
+            $publicEmailDir = public_path('assets/email/' . $userId . '/' . $safeUid);
+            if (!file_exists($publicEmailDir)) {
+                mkdir($publicEmailDir, 0755, true);
+                @chmod($publicEmailDir, 0755);
+            }
 
             foreach ($attachments as $attachment) {
                 try {
@@ -553,41 +560,28 @@ class EmailController extends Controller
                     $filenameWithoutExt = pathinfo($name, PATHINFO_FILENAME);
                     $cleanName = Str::slug($filenameWithoutExt, '_') . ($extension ? '.' . strtolower($extension) : '');
 
-                    $folderPath = 'public/email_attachments/' . $userId . '/' . $safeUid;
-                    $absoluteFolderPath = storage_path('app/' . $folderPath);
-
-                    if (!Storage::exists($folderPath)) {
-                        Storage::makeDirectory($folderPath, 0755, true);
-                        @chmod($absoluteFolderPath, 0755);
-                    }
-
-                    $path = $folderPath . '/' . $cleanName;
+                    $filePath = $publicEmailDir . '/' . $cleanName;
                     $thumbName = md5($cleanName) . '_thumb.jpg';
-                    $thumbRelPath = $folderPath . '/' . $thumbName;
-                    $absoluteFilePath = storage_path('app/' . $path);
+                    $thumbPath = $publicEmailDir . '/' . $thumbName;
 
-                    if (!Storage::exists($path)) {
-                        $fileContent = $attachment->getContent();
-                        Storage::put($path, $fileContent);
-                        @chmod($absoluteFilePath, 0644);
+                    if (!file_exists($filePath)) {
+                        file_put_contents($filePath, $attachment->getContent());
+                        @chmod($filePath, 0644);
 
+                        // Buat thumbnail PDF jika Imagick aktif
                         if (strtolower($extension) === 'pdf' && class_exists(\Imagick::class)) {
                             try {
-                                $pdfAbsPath = storage_path('app/' . $path);
-                                $thumbAbsPath = storage_path('app/' . $thumbRelPath);
-
                                 $imagick = new \Imagick();
                                 $imagick->setResolution(300, 300);
-                                $imagick->readImage($pdfAbsPath . '[0]');
+                                $imagick->readImage($filePath . '[0]');
                                 $imagick->setImageBackgroundColor('white');
                                 $imagick->setImageAlphaChannel(\Imagick::ALPHACHANNEL_REMOVE);
                                 $imagick = $imagick->mergeImageLayers(\Imagick::LAYERMETHOD_FLATTEN);
                                 $imagick->thumbnailImage(600, 0);
                                 $imagick->setImageFormat('jpg');
                                 $imagick->setImageCompressionQuality(85);
-                                $imageBlob = $imagick->getImageBlob();
-                                Storage::put($thumbRelPath, $imageBlob);
-                                @chmod($thumbAbsPath, 0644);
+                                file_put_contents($thumbPath, $imagick->getImageBlob());
+                                @chmod($thumbPath, 0644);
 
                                 $imagick->clear();
                                 $imagick->destroy();
@@ -597,12 +591,12 @@ class EmailController extends Controller
                         }
                     }
 
-                    // Gunakan secure_url agar mutlak HTTPS di WebView Android
-                    $fileUrl = secure_url('storage/email_attachments/' . $userId . '/' . $safeUid . '/' . $cleanName);
+                    // URL Publik langsung mengarah ke /assets/email/...
+                    $fileUrl = secure_url('assets/email/' . $userId . '/' . $safeUid . '/' . $cleanName);
                     $thumbUrl = str_starts_with($mime, 'image/') ? $fileUrl : null;
 
-                    if (strtolower($extension) === 'pdf' && Storage::exists($thumbRelPath)) {
-                        $thumbUrl = secure_url('storage/email_attachments/' . $userId . '/' . $safeUid . '/' . $thumbName);
+                    if (strtolower($extension) === 'pdf' && file_exists($thumbPath)) {
+                        $thumbUrl = secure_url('assets/email/' . $userId . '/' . $safeUid . '/' . $thumbName);
                     }
 
                     if ($cleanCid && str_contains($body, 'cid:' . $cleanCid)) {
