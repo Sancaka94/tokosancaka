@@ -4,10 +4,13 @@ namespace App\Http\Controllers\Api\Mobile;
 
 use App\Http\Controllers\Controller;
 use App\Models\Email;
+use App\Services\DirectAdminMailService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Storage;
@@ -120,6 +123,149 @@ class EmailController extends Controller
             'has_webmail'   => $hasWebmail,
             'webmail_email' => $user->webmail_email ?? null,
         ]);
+    }
+
+    /**
+     * Registrasi / Pembuatan Akun Webmail Baru (@tokosancaka.com) dari Aplikasi Android
+     */
+    public function register(Request $request)
+    {
+        $user = Auth::user();
+        if (!$user) {
+            return $this->jsonResponse([
+                'success' => false,
+                'message' => 'Sesi pengguna tidak ditemukan.'
+            ], 401);
+        }
+
+        $hasWebmail = method_exists($user, 'hasWebmail') ? $user->hasWebmail() : !empty($user->webmail_email);
+        if ($hasWebmail) {
+            return $this->jsonResponse([
+                'success'       => true,
+                'message'       => 'Akun Anda sudah memiliki alamat email aktif.',
+                'webmail_email' => $user->webmail_email,
+            ]);
+        }
+
+        $request->merge([
+            'username' => strtolower(trim((string) preg_replace('/@tokosancaka\.com$/i', '', (string) $request->input('username')))),
+        ]);
+
+        $validated = $request->validate([
+            'username' => [
+                'required',
+                'string',
+                'min:3',
+                'max:30',
+                'regex:/^[a-z0-9](?:[a-z0-9._-]{1,28}[a-z0-9])$/',
+                'not_in:admin,administrator,postmaster,hostmaster,webmaster,root,support,info,noreply,no-reply,billing,sales,security,abuse,mail,email,sancaka',
+            ],
+            'password' => 'required|string|min:8|max:64|confirmed',
+        ], [
+            'username.regex'  => 'Username hanya boleh huruf kecil, angka, titik, garis bawah, atau strip (diawali & diakhiri huruf/angka).',
+            'username.not_in' => 'Username tersebut dicadangkan untuk sistem.',
+        ]);
+
+        $domain = config('services.directadmin.domain', 'tokosancaka.com');
+        $fullEmail = $validated['username'] . '@' . $domain;
+        $plainPassword = $validated['password'];
+        $quotaMb = (int) config('services.directadmin.default_quota', 500);
+
+        $exists = DB::table('Pengguna')
+            ->where('webmail_email', $fullEmail)
+            ->where('id_pengguna', '!=', $user->id_pengguna ?? $user->id)
+            ->exists();
+
+        if ($exists) {
+            return $this->jsonResponse([
+                'success' => false,
+                'message' => "Alamat email {$fullEmail} sudah digunakan pengguna lain."
+            ], 422);
+        }
+
+        Log::info('LOG LOG: [MOBILE API] Memulai registrasi mailbox webmail baru.', [
+            'user_id'       => Auth::id(),
+            'webmail_email' => $fullEmail,
+        ]);
+
+        try {
+            $created = false;
+
+            if (class_exists(DirectAdminMailService::class)) {
+                $daService = app(DirectAdminMailService::class);
+                if (method_exists($daService, 'createMailbox')) {
+                    $daService->createMailbox($validated['username'], $plainPassword, $quotaMb);
+                    $created = true;
+                } elseif (method_exists($daService, 'createEmailAccount')) {
+                    $daService->createEmailAccount($validated['username'], $plainPassword, $quotaMb);
+                    $created = true;
+                } elseif (method_exists($daService, 'createEmail')) {
+                    $daService->createEmail($validated['username'], $plainPassword, $quotaMb);
+                    $created = true;
+                }
+            }
+
+            if (!$created) {
+                $daHost = rtrim((string) config('services.directadmin.url', 'https://server4.hostdata.id:2222'), '/');
+                $daUser = (string) config('services.directadmin.username');
+                $daPass = (string) config('services.directadmin.password');
+
+                if (empty($daUser) || empty($daPass)) {
+                    throw new \Exception('Konfigurasi DirectAdmin Mail belum diatur di server.');
+                }
+
+                $daResponse = Http::withBasicAuth($daUser, $daPass)
+                    ->withHeaders(['User-Agent' => self::MOBILE_USER_AGENT])
+                    ->asForm()
+                    ->timeout(20)
+                    ->post("{$daHost}/CMD_API_POP", [
+                        'action'  => 'create',
+                        'domain'  => $domain,
+                        'user'    => $validated['username'],
+                        'passwd'  => $plainPassword,
+                        'passwd2' => $plainPassword,
+                        'quota'   => $quotaMb,
+                    ]);
+
+                parse_str($daResponse->body(), $daResult);
+                if (!$daResponse->successful() || (isset($daResult['error']) && (string) $daResult['error'] !== '0')) {
+                    $errDetail = $daResult['details'] ?? $daResult['text'] ?? 'Gagal membuat mailbox pada server mail.';
+                    throw new \Exception((string) $errDetail);
+                }
+            }
+
+            $user->webmail_email = $fullEmail;
+            if (method_exists($user, 'setWebmailPassword')) {
+                $user->setWebmailPassword($plainPassword);
+            } else {
+                $user->webmail_password = Crypt::encryptString($plainPassword);
+            }
+            $user->save();
+
+            Log::info('LOG LOG: [MOBILE API] Registrasi mailbox webmail sukses.', [
+                'user_id'       => Auth::id(),
+                'webmail_email' => $fullEmail,
+            ]);
+
+            return $this->jsonResponse([
+                'success'       => true,
+                'message'       => "Akun email {$fullEmail} berhasil dibuat!",
+                'has_webmail'   => true,
+                'webmail_email' => $fullEmail,
+            ]);
+
+        } catch (\Throwable $e) {
+            Log::error('LOG LOG: [MOBILE API] Registrasi Webmail Error.', [
+                'user_id' => Auth::id(),
+                'email'   => $fullEmail,
+                'error'   => $e->getMessage(),
+            ]);
+
+            return $this->jsonResponse([
+                'success' => false,
+                'message' => 'Gagal membuat akun email: ' . $e->getMessage()
+            ], 500);
+        }
     }
 
     /**
