@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
 use App\Models\Email;
+use App\Services\DirectAdminMailService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
@@ -38,7 +39,7 @@ class EmailController extends Controller
             'host'          => config('imap.accounts.default.host', 'server4.hostdata.id'),
             'port'          => (int) config('imap.accounts.default.port', 993),
             'encryption'    => config('imap.accounts.default.encryption', 'ssl'),
-            'validate_cert' => config('imap.accounts.default.validate_cert', true),
+            'validate_cert' => config('imap.accounts.default.validate_cert', false),
             'username'      => $user->webmail_email,
             'password'      => $mailPassword,
             'protocol'      => 'imap',
@@ -82,6 +83,37 @@ class EmailController extends Controller
     {
         Log::info('Akses halaman Kotak Masuk Email.', ['user_id' => Auth::id()]);
         return view('admin.email.index');
+    }
+
+    /**
+     * Cek ketersediaan username @tokosancaka.com secara real-time (untuk user baru)
+     */
+    public function checkUsername(Request $request, DirectAdminMailService $mailService)
+    {
+        $username = (string) $request->query('username', '');
+        if (empty($username)) {
+            return response()->json([
+                'available' => false,
+                'message'   => 'Masukkan nama email yang diinginkan.',
+            ], 422);
+        }
+
+        $result = $mailService->checkUsernameAvailability($username);
+        return response()->json($result);
+    }
+
+    /**
+     * Membuat & mengklaim alamat email @tokosancaka.com otomatis untuk user yang sedang login
+     */
+    public function claimWebmail(Request $request, DirectAdminMailService $mailService)
+    {
+        $request->validate([
+            'username' => 'required|string|min:3|max:32',
+        ]);
+
+        $result = $mailService->createMailboxForUser(Auth::user(), $request->username);
+
+        return response()->json($result, $result['success'] ? 200 : 422);
     }
 
     /**
@@ -410,14 +442,26 @@ class EmailController extends Controller
     }
 
     /**
-     * Mengirim Email (via SMTP Server Dinamis per User)
+     * Mengirim Email (via SMTP Server Dinamis per User - Mendukung CC, BCC & Reply Thread)
      */
     public function send(Request $request)
     {
+        $rateKey = 'send-mail:' . Auth::id();
+        if (RateLimiter::tooManyAttempts($rateKey, 20)) {
+            $seconds = RateLimiter::availableIn($rateKey);
+            return response()->json([
+                'success' => false,
+                'message' => "Batas pengiriman tercapai. Tunggu {$seconds} detik lagi."
+            ], 429);
+        }
+
         $validated = $request->validate([
             'to'            => 'required|email',
+            'cc'            => 'nullable|string',
+            'bcc'           => 'nullable|string',
             'subject'       => 'required|string|max:255',
             'body'          => 'required|string',
+            'in_reply_to'   => 'nullable|string',
             'attachments.*' => 'nullable|file|max:10240',
         ]);
 
@@ -431,12 +475,28 @@ class EmailController extends Controller
             $to = $validated['to'];
             $attachments = $request->file('attachments');
 
+            $ccList = !empty($validated['cc'])
+                ? array_filter(array_map('trim', explode(',', $validated['cc'])), fn($e) => filter_var($e, FILTER_VALIDATE_EMAIL))
+                : [];
+            $bccList = !empty($validated['bcc'])
+                ? array_filter(array_map('trim', explode(',', $validated['bcc'])), fn($e) => filter_var($e, FILTER_VALIDATE_EMAIL))
+                : [];
+
             $mailer = $this->getUserMailer();
 
-            $mailer->html($bodyHtml, function ($message) use ($to, $subject, $attachments, $senderEmail, $senderName) {
+            $mailer->html($bodyHtml, function ($message) use ($to, $ccList, $bccList, $subject, $attachments, $senderEmail, $senderName, $validated) {
                 $message->to($to)
                         ->subject($subject)
                         ->from($senderEmail, $senderName);
+
+                if (!empty($ccList)) $message->cc($ccList);
+                if (!empty($bccList)) $message->bcc($bccList);
+
+                if (!empty($validated['in_reply_to'])) {
+                    $headers = $message->getHeaders();
+                    $headers->addTextHeader('In-Reply-To', $validated['in_reply_to']);
+                    $headers->addTextHeader('References', $validated['in_reply_to']);
+                }
 
                 if (!empty($attachments)) {
                     foreach ($attachments as $file) {
@@ -447,6 +507,8 @@ class EmailController extends Controller
                     }
                 }
             });
+
+            RateLimiter::hit($rateKey, 3600);
 
             $email = Email::create([
                 'user_id'      => Auth::id(),

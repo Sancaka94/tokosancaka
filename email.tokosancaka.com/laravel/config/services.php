@@ -35,4 +35,18 @@ return [
         ],
     ],
 
+    'directadmin' => [
+        'host'        => env('DA_HOST', 'https://server4.hostdata.id:2222'),
+        'username'    => env('DA_USERNAME'),
+        'login_key'   => env('DA_LOGIN_KEY'),
+        'mail_domain' => env('DA_MAIL_DOMAIN', 'tokosancaka.com'),
+        'mail_quota'  => (int) env('DA_MAIL_QUOTA', 500),
+        'mail_limit'  => (int) env('DA_MAIL_LIMIT', 50),
+    ],
+
+    'turnstile' => [
+        'site_key'   => env('TURNSTILE_SITE_KEY'),
+        'secret_key' => env('TURNSTILE_SECRET_KEY'),
+    ],
+
 ];
