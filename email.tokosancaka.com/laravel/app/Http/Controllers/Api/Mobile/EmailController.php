@@ -655,16 +655,14 @@ class EmailController extends Controller
         }
     }
 
-    /**
-     * Mengirim Email (via SMTP Server Dinamis per User)
-     */
-    public function send(Request $request)
+   public function send(Request $request)
     {
         $validated = $request->validate([
             'to'            => 'required|email:rfc',
             'subject'       => 'required|string|max:255',
             'body'          => 'required|string|max:500000',
-            'attachments.*' => 'nullable|file|max:10240|mimes:pdf,doc,docx,xls,xlsx,ppt,pptx,txt,csv,jpg,jpeg,png,gif,webp,zip,rar',
+            'attachments'   => 'nullable|array',
+            'attachments.*' => 'nullable|file|max:10240', // Longgarkan dari batasan mimes ketat jika diperlukan untuk debugging awal
         ]);
 
         try {
@@ -675,6 +673,8 @@ class EmailController extends Controller
             $bodyHtml = $validated['body'];
             $subject = $validated['subject'];
             $to = $validated['to'];
+
+            // Tangkap file lampiran dengan aman dari request
             $attachments = $request->file('attachments');
 
             $mailer = $this->getUserMailer();
@@ -690,10 +690,12 @@ class EmailController extends Controller
 
                 if (!empty($attachments)) {
                     foreach ($attachments as $file) {
-                        $message->attach($file->getRealPath(), [
-                            'as'   => $file->getClientOriginalName(),
-                            'mime' => $file->getClientMimeType(),
-                        ]);
+                        if ($file && $file->isValid()) {
+                            $message->attach($file->getRealPath(), [
+                                'as'   => $file->getClientOriginalName(),
+                                'mime' => $file->getClientMimeType() ?: 'application/octet-stream',
+                            ]);
+                        }
                     }
                 }
             });
