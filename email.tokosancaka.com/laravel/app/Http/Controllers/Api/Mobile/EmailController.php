@@ -873,4 +873,80 @@ class EmailController extends Controller
             $this->safeDisconnectImap($client);
         }
     }
+
+    /**
+     * Simpan atau perbarui Expo Push Token milik pengguna login
+     * POST /api/mobile/email/save-push-token
+     */
+    public function savePushToken(Request $request)
+    {
+        try {
+            $user = $request->user();
+            if (!$user) {
+                Log::warning('LOG LOG: [PUSH TOKEN] Akses ditolak, user tidak terautentikasi.');
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Sesi tidak valid.',
+                ], 401);
+            }
+
+            $validated = $request->validate([
+                'push_token' => [
+                    'required',
+                    'string',
+                    'max:255',
+                    'regex:/^(ExponentPushToken|ExpoPushToken)\[[A-Za-z0-9\-_]+\]$/',
+                ],
+            ], [
+                'push_token.required' => 'Push token wajib dikirim.',
+                'push_token.regex'    => 'Format Expo Push Token tidak valid.',
+            ]);
+
+            $tokenValue = trim($validated['push_token']);
+            $userId     = $user->id_pengguna ?? $user->id;
+
+            // Hapus token yang sama dari akun lain jika perangkat berpindah akun
+            \App\Models\User::where('push_token', $tokenValue)
+                ->where('id_pengguna', '!=', $userId)
+                ->update(['push_token' => null]);
+
+            // Simpan token ke akun pengguna saat ini
+            $user->push_token = $tokenValue;
+            $user->save();
+
+            Log::info('LOG LOG: [PUSH TOKEN] Expo Push Token berhasil disimpan untuk Sancaka Mail.', [
+                'user_id'    => $userId,
+                'email'      => $user->email ?? null,
+                'push_token' => substr($tokenValue, 0, 26) . '...',
+                'ip'         => $request->ip(),
+            ]);
+
+            return response()->json([
+                'success' => true,
+                'message' => 'Expo Push Token berhasil didaftarkan.',
+            ]);
+        } catch (\Illuminate\Validation\ValidationException $e) {
+            Log::warning('LOG LOG: [PUSH TOKEN] Validasi token gagal.', [
+                'errors' => $e->errors(),
+                'ip'     => $request->ip(),
+            ]);
+
+            return response()->json([
+                'success' => false,
+                'message' => 'Format token notifikasi tidak valid.',
+                'errors'  => $e->errors(),
+            ], 422);
+        } catch (\Throwable $e) {
+            Log::error('LOG LOG: [PUSH TOKEN] Gagal menyimpan Expo Push Token.', [
+                'error' => $e->getMessage(),
+                'line'  => $e->getLine(),
+            ]);
+
+            return response()->json([
+                'success' => false,
+                'message' => 'Terjadi kesalahan saat menyimpan token notifikasi.',
+            ], 500);
+        }
+    }
+
 }
