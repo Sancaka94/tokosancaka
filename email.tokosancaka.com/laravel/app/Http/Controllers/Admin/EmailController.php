@@ -838,6 +838,7 @@ class EmailController extends Controller
                 Log::warning("FCM Token Gagal: " . $th->getMessage());
             }
 
+
             return null;
         });
     }
