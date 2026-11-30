@@ -23,16 +23,18 @@ return [
         '/^https:\/\/([a-z0-9-]+\.)?tokosancaka\.com$/',
     ],
 
-    'allowed_headers' => [
+   'allowed_headers' => [
         'Accept',
+        'Accept-Language',
         'Authorization',
+        'Cache-Control',
         'Content-Type',
         'Origin',
         'Referer',
         'User-Agent',
-        'X-Requested-With',
         'X-Client-Platform',
-        'Cache-Control',
+        'X-Expo-Push-Token',
+        'X-Requested-With',
     ],
 
     'exposed_headers' => [
