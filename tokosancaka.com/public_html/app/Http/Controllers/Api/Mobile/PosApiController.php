@@ -625,25 +625,24 @@ class PosApiController extends Controller
         }
     }
 
-    public function getReport(Request $request)
+  public function getReport(Request $request)
     {
         try {
             $user = Auth::user() ?? auth('sanctum')->user();
-            if (!$user) return response()->json(['success' => false, 'message' => 'Unauthorized'], 401);
+            if (!$user) {
+                return response()->json(['success' => false, 'message' => 'Unauthorized'], 401);
+            }
 
-            // 🔥 KUNCI PERBAIKAN: Gunakan ID Toko
             $storeId = $user->parent_id ?? $user->id_pengguna ?? $user->id;
             $filter = $request->query('filter', 'Minggu Ini');
 
-            // Ambil data dari database (Khusus tipe POS & Status Lunas)
             $query = Order::with('items.product')
-                        ->where('user_id', $storeId) // <--- Ubah ini jadi $storeId
-                        ->where('shipping_method', 'Di Tempat (POS)')
-                        ->where('status', 'paid');
+                ->where('user_id', $storeId)
+                ->where('shipping_method', 'Di Tempat (POS)')
+                ->where('status', 'paid');
 
             $now = \Carbon\Carbon::now('Asia/Jakarta');
 
-            // Filter berdasarkan tanggal
             if ($filter === 'Hari Ini') {
                 $query->whereDate('created_at', $now->toDateString());
             } elseif ($filter === 'Minggu Ini') {
@@ -655,27 +654,33 @@ class PosApiController extends Controller
             $orders = $query->get();
 
             $totalPendapatan = 0;
+            $totalDiskon = 0;
             $totalProfit = 0;
-            $productSales = []; // Untuk Chart Lingkaran
+            $productSales = [];
 
-            // 1. Hitung Summary Card & Profit
+            // 1. Hitung Summary Card & Profit (memperhitungkan discount_amount)
             foreach ($orders as $order) {
-                $totalPendapatan += $order->total_amount;
+                $orderTotal = (float) ($order->total_amount ?? 0);
+                $orderDiscount = (float) ($order->discount_amount ?? 0);
+
+                $totalPendapatan += $orderTotal;
+                $totalDiskon += $orderDiscount;
+
+                $orderGrossProfit = 0;
 
                 foreach ($order->items as $item) {
-                    // Hitung Profit: Jika ada kolom 'modal' atau 'harga_beli' di tabel produk, gunakan itu.
-                    // Jika tidak ada, fallback estimasi profit 20% dari harga jual.
                     $modal = $item->product->modal ?? $item->product->harga_beli ?? ($item->price * 0.8);
-                    $profit = ($item->price - $modal) * $item->quantity;
-                    $totalProfit += $profit;
+                    $orderGrossProfit += ($item->price - $modal) * $item->quantity;
 
-                    // Kumpulkan data penjualan produk untuk Pie Chart
                     $prodName = $item->product ? substr($item->product->name, 0, 15) : 'Produk';
                     if (!isset($productSales[$prodName])) {
                         $productSales[$prodName] = 0;
                     }
                     $productSales[$prodName] += $item->quantity;
                 }
+
+                // Profit bersih transaksi = profit kotor seluruh item dikurangi diskon transaksi
+                $totalProfit += ($orderGrossProfit - $orderDiscount);
             }
 
             $totalTransaksi = $orders->count();
@@ -690,21 +695,32 @@ class PosApiController extends Controller
                 $data = [0, 0, 0, 0, 0];
                 foreach ($orders as $o) {
                     $hour = \Carbon\Carbon::parse($o->created_at)->timezone('Asia/Jakarta')->hour;
-                    if ($hour < 12) $data[0] += $o->total_amount;
-                    elseif ($hour < 16) $data[1] += $o->total_amount;
-                    elseif ($hour < 20) $data[2] += $o->total_amount;
-                    elseif ($hour < 24) $data[3] += $o->total_amount;
-                    else $data[4] += $o->total_amount;
+                    if ($hour < 12) {
+                        $data[0] += $o->total_amount;
+                    } elseif ($hour < 16) {
+                        $data[1] += $o->total_amount;
+                    } elseif ($hour < 20) {
+                        $data[2] += $o->total_amount;
+                    } elseif ($hour < 24) {
+                        $data[3] += $o->total_amount;
+                    } else {
+                        $data[4] += $o->total_amount;
+                    }
                 }
             } elseif ($filter === 'Bulan Ini') {
                 $labels = ['Mg 1', 'Mg 2', 'Mg 3', 'Mg 4'];
                 $data = [0, 0, 0, 0];
                 foreach ($orders as $o) {
                     $day = \Carbon\Carbon::parse($o->created_at)->timezone('Asia/Jakarta')->day;
-                    if ($day <= 7) $data[0] += $o->total_amount;
-                    elseif ($day <= 14) $data[1] += $o->total_amount;
-                    elseif ($day <= 21) $data[2] += $o->total_amount;
-                    else $data[3] += $o->total_amount;
+                    if ($day <= 7) {
+                        $data[0] += $o->total_amount;
+                    } elseif ($day <= 14) {
+                        $data[1] += $o->total_amount;
+                    } elseif ($day <= 21) {
+                        $data[2] += $o->total_amount;
+                    } else {
+                        $data[3] += $o->total_amount;
+                    }
                 }
             } else {
                 $labels = ['Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab', 'Min'];
@@ -721,7 +737,7 @@ class PosApiController extends Controller
 
             // 3. Siapkan Data Pie Chart (Produk Terlaris)
             arsort($productSales);
-            $topProducts = array_slice($productSales, 0, 4, true); // Ambil 4 terlaris
+            $topProducts = array_slice($productSales, 0, 4, true);
             $pieData = [];
             $colors = ["#2563EB", "#10B981", "#F59E0B", "#EF4444", "#8B5CF6"];
             $i = 0;
@@ -732,19 +748,18 @@ class PosApiController extends Controller
                     "population" => $qty,
                     "color" => $colors[$i % count($colors)],
                     "legendFontColor" => "#374151",
-                    "legendFontSize" => 11
+                    "legendFontSize" => 11,
                 ];
                 $i++;
             }
 
-            // Jika kosong
             if (empty($pieData)) {
                 $pieData[] = [
                     "name" => "Belum ada",
                     "population" => 1,
                     "color" => "#E5E7EB",
                     "legendFontColor" => "#9CA3AF",
-                    "legendFontSize" => 11
+                    "legendFontSize" => 11,
                 ];
             }
 
@@ -752,17 +767,17 @@ class PosApiController extends Controller
                 'success' => true,
                 'data' => [
                     'totalPendapatan' => $totalPendapatan,
+                    'totalDiskon'     => $totalDiskon,
                     'totalProfit'     => $totalProfit,
                     'totalTransaksi'  => $totalTransaksi,
                     'rataRata'        => $rataRata,
                     'grafik'          => [
                         'labels'   => $labels,
-                        'datasets' => [['data' => $data]]
+                        'datasets' => [['data' => $data]],
                     ],
-                    'pieData'         => $pieData
-                ]
+                    'pieData'         => $pieData,
+                ],
             ]);
-
         } catch (\Throwable $e) {
             return response()->json(['success' => false, 'message' => 'Gagal: ' . $e->getMessage()], 500);
         }
