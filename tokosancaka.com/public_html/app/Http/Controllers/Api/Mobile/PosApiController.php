@@ -26,7 +26,7 @@ class PosApiController extends Controller
     {
         $this->danaSignature = $danaSignature;
         // Inisialisasi Config DANA saat controller dipanggil
-        $this->applyDynamicConfig(); 
+        $this->applyDynamicConfig();
     }
 
     public function getProducts(Request $request)
@@ -43,12 +43,12 @@ class PosApiController extends Controller
             // Fokus pencarian berdasarkan store_id pemilik
             $query = Product::where('store_id', $storeId)
                             ->where('status', 'active');
-            
+
             if ($request->filled('search')) {
-                $keyword = trim($request->search); 
+                $keyword = trim($request->search);
                 $query->where(function($q) use ($keyword) {
                     $q->where('name', 'like', '%' . $keyword . '%')
-                      ->orWhere('sku', 'like', '%' . $keyword . '%'); 
+                      ->orWhere('sku', 'like', '%' . $keyword . '%');
                 });
             }
 
@@ -65,7 +65,7 @@ class PosApiController extends Controller
             });
 
             return response()->json(['success' => true, 'data' => $products]);
-        } catch (\Throwable $e) { 
+        } catch (\Throwable $e) {
             return response()->json(['success' => false, 'message' => 'ERROR ASLI: ' . $e->getMessage() . ' | Baris: ' . $e->getLine()], 500);
         }
     }
@@ -101,14 +101,14 @@ class PosApiController extends Controller
                 'invoice_number'   => $invoiceNumber,
                 'user_id'          => $storeId, // ID Pemilik Toko
                 'subtotal'         => $grandTotal,
-                'shipping_cost'    => 0, 
+                'shipping_cost'    => 0,
                 'shipping_method'  => 'Di Tempat (POS)',
                 // 🔥 SIMPAN NAMA KASIR DI SINI AGAR TIDAK PERLU UBAH DATABASE
-                'shipping_address' => $operatorName, 
+                'shipping_address' => $operatorName,
                 'total_amount'     => $grandTotal,
                 'payment_method'   => $request->payment_method,
-                'status'           => $status, 
-                'type'             => 'pos'   
+                'status'           => $status,
+                'type'             => 'pos'
             ]);
 
             foreach ($request->items as $item) {
@@ -129,14 +129,14 @@ class PosApiController extends Controller
             if ($isQris) {
                 // Panggil Helper MPM QRIS
                 $danaRes = $this->generateDanaQrisMpm($invoiceNumber, $grandTotal);
-                
+
                 if (!$danaRes['success']) {
                     throw new \Exception($danaRes['message']);
                 }
-                
+
                 // Gunakan qr_content (Raw String) atau qr_image (Base64)
-                $paymentUrl = $danaRes['qr_content'] ?? $danaRes['qr_image']; 
-                
+                $paymentUrl = $danaRes['qr_content'] ?? $danaRes['qr_image'];
+
                 // Simpan data QRIS ke database agar bisa dimuat ulang di Riwayat Kasir
                 $order->payment_url = $paymentUrl;
                 $order->save();
@@ -145,10 +145,10 @@ class PosApiController extends Controller
             DB::commit();
 
             return response()->json([
-                'success' => true, 
+                'success' => true,
                 'message' => $isQris ? 'Menunggu Pembayaran QRIS DANA' : 'Transaksi berhasil!',
                 'data' => [
-                    'invoice'     => $invoiceNumber, 
+                    'invoice'     => $invoiceNumber,
                     'total'       => $grandTotal,
                     'payment_url' => $paymentUrl
                 ]
@@ -346,7 +346,7 @@ class PosApiController extends Controller
             "additionalInfo"     => [
                 "order"   => [
                     "orderTitle"        => substr("POS - " . $invoiceNumber, 0, 64),
-                    "merchantTransType" => "01", 
+                    "merchantTransType" => "01",
                     "scenario"          => "REDIRECT",
                     "buyer"             => [
                         "externalUserId"   => (string) ($user->id_pengguna ?? 'GUEST' . rand(100,999)),
@@ -358,7 +358,7 @@ class PosApiController extends Controller
                 "envInfo" => [
                     "sourcePlatform"    => "IPG",
                     "terminalType"      => "SYSTEM",
-                    "orderTerminalType" => "WEB" 
+                    "orderTerminalType" => "WEB"
                 ]
             ]
         ];
@@ -366,7 +366,7 @@ class PosApiController extends Controller
         // WAJIB UNTUK QRIS: Tambahkan externalStoreId dan tentukan payMethod
         if (strtoupper($paymentMethod) === 'QRIS') {
             // Gunakan Store ID dari DANA Sandbox/Production Anda
-            $body['externalStoreId'] = config('services.dana.external_store_id', '216620010023027154781'); 
+            $body['externalStoreId'] = config('services.dana.external_store_id', '216620010023027154781');
             $body['payOptionDetails'] = [
                 [
                     "payMethod" => "QR_CODE"
@@ -399,11 +399,11 @@ class PosApiController extends Controller
             $result = $response->json();
 
             if (isset($result['responseCode']) && $result['responseCode'] === '2005400') {
-                
+
                 // 1. Tangkap Raw String QRIS (Jika metode = QRIS)
                 if (isset($result['additionalInfo']['paymentCode'])) {
                     return [
-                        'success' => true, 
+                        'success' => true,
                         'redirect_url' => $result['additionalInfo']['paymentCode'], // Berisi String QRIS (000201010212...)
                         'is_qris' => true
                     ];
@@ -413,7 +413,7 @@ class PosApiController extends Controller
                 $redirectUrl = $result['appLinkUrl'] ?? $result['webRedirectUrl'] ?? null;
                 if (!empty($redirectUrl)) {
                     return [
-                        'success' => true, 
+                        'success' => true,
                         'redirect_url' => $redirectUrl,
                         'is_qris' => false
                     ];
@@ -472,7 +472,7 @@ class PosApiController extends Controller
         $amountValue = number_format((float)$amount, 2, '.', '');
 
         $path = '/v1.0/qr/qr-mpm-generate.htm';
-        
+
         // Ambil konfigurasi
         $merchantId = config('services.dana.merchant_id');
         $storeId = config('services.dana.external_store_id', '216620010023027154781');
@@ -532,9 +532,9 @@ class PosApiController extends Controller
             if (isset($result['responseCode']) && $result['responseCode'] === '2004700') {
                 return [
                     'success' => true,
-                    'qr_content' => $result['qrContent'] ?? null, 
-                    'qr_image'   => $result['qrImage'] ?? null,   
-                    'qr_url'     => $result['qrUrl'] ?? null      
+                    'qr_content' => $result['qrContent'] ?? null,
+                    'qr_image'   => $result['qrImage'] ?? null,
+                    'qr_url'     => $result['qrUrl'] ?? null
                 ];
             }
 
@@ -569,11 +569,11 @@ class PosApiController extends Controller
             return response($image)
                     ->header('Content-type', 'image/png')
                     ->header('Content-Disposition', 'attachment; filename="QRIS_'.$invoice.'.png"');
-                    
+
         } catch (\Exception $e) {
             // 🔥 3. JIKA GAGAL (karena ekstensi Imagick di hosting mati), OTOMATIS GANTI KE SVG
             // SVG adalah format gambar vektor web yang pasti jalan di semua server tanpa ekstensi tambahan
-            
+
             $image = QrCode::size(400)
                            ->margin(2)
                            ->generate($order->payment_url);
@@ -593,7 +593,7 @@ class PosApiController extends Controller
             // 🔥 KUNCI PERBAIKAN: Gunakan ID Toko
             $storeId = $user->parent_id ?? $user->id_pengguna ?? $user->id;
             $filter = $request->query('filter', 'Minggu Ini');
-            
+
             // Ambil data dari database (Khusus tipe POS & Status Lunas)
             $query = Order::with('items.product')
                         ->where('user_id', $storeId) // <--- Ubah ini jadi $storeId
@@ -601,7 +601,7 @@ class PosApiController extends Controller
                         ->where('status', 'paid');
 
             $now = \Carbon\Carbon::now('Asia/Jakarta');
-            
+
             // Filter berdasarkan tanggal
             if ($filter === 'Hari Ini') {
                 $query->whereDate('created_at', $now->toDateString());
@@ -620,9 +620,9 @@ class PosApiController extends Controller
             // 1. Hitung Summary Card & Profit
             foreach ($orders as $order) {
                 $totalPendapatan += $order->total_amount;
-                
+
                 foreach ($order->items as $item) {
-                    // Hitung Profit: Jika ada kolom 'modal' atau 'harga_beli' di tabel produk, gunakan itu. 
+                    // Hitung Profit: Jika ada kolom 'modal' atau 'harga_beli' di tabel produk, gunakan itu.
                     // Jika tidak ada, fallback estimasi profit 20% dari harga jual.
                     $modal = $item->product->modal ?? $item->product->harga_beli ?? ($item->price * 0.8);
                     $profit = ($item->price - $modal) * $item->quantity;
@@ -665,17 +665,17 @@ class PosApiController extends Controller
                     elseif ($day <= 21) $data[2] += $o->total_amount;
                     else $data[3] += $o->total_amount;
                 }
-            } else { 
+            } else {
                 $labels = ['Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab', 'Min'];
                 $data = [0, 0, 0, 0, 0, 0, 0];
                 foreach ($orders as $o) {
-                    $dayIdx = \Carbon\Carbon::parse($o->created_at)->timezone('Asia/Jakarta')->dayOfWeekIso - 1; 
+                    $dayIdx = \Carbon\Carbon::parse($o->created_at)->timezone('Asia/Jakarta')->dayOfWeekIso - 1;
                     $data[$dayIdx] += $o->total_amount;
                 }
             }
 
             if (empty($data) || max($data) == 0) {
-                $data = array_fill(0, count($labels), 0); 
+                $data = array_fill(0, count($labels), 0);
             }
 
             // 3. Siapkan Data Pie Chart (Produk Terlaris)
@@ -684,7 +684,7 @@ class PosApiController extends Controller
             $pieData = [];
             $colors = ["#2563EB", "#10B981", "#F59E0B", "#EF4444", "#8B5CF6"];
             $i = 0;
-            
+
             foreach ($topProducts as $name => $qty) {
                 $pieData[] = [
                     "name" => $name,
@@ -804,7 +804,7 @@ class PosApiController extends Controller
                     'data' => [
                         'is_open' => false,
                         'modal_awal' => 0,
-                        'penjualan_tunai' => 0, 
+                        'penjualan_tunai' => 0,
                         'kas_masuk' => 0,
                         'kas_keluar' => 0,
                         'riwayat' => []
@@ -831,7 +831,7 @@ class PosApiController extends Controller
 
             $kasMasuk = \App\Models\ShiftFlow::where('shift_id', $activeShift->id)->where('type', 'masuk')->sum('nominal');
             $kasKeluar = \App\Models\ShiftFlow::where('shift_id', $activeShift->id)->where('type', 'keluar')->sum('nominal');
-            
+
             $riwayat = \App\Models\ShiftFlow::where('shift_id', $activeShift->id)
                 ->orderBy('created_at', 'desc')
                 ->get()
@@ -906,7 +906,7 @@ class PosApiController extends Controller
             'nominal' => 'required|numeric',
             'keterangan' => 'required|string',
             // Wajib foto jika tipe = keluar
-            'foto' => 'required_if:type,keluar|image|mimes:jpeg,png,jpg|max:3072' 
+            'foto' => 'required_if:type,keluar|image|mimes:jpeg,png,jpg|max:3072'
         ], [
             'foto.required_if' => 'Foto nota / bukti pengeluaran wajib dilampirkan!'
         ]);
@@ -952,7 +952,7 @@ class PosApiController extends Controller
         $userId = $user->id_pengguna ?? $user->id;
 
         $activeShift = ShiftKas::where('user_id', $userId)->where('status', 'open')->first();
-        
+
         if ($activeShift) {
             $activeShift->update([
                 'status' => 'closed',
@@ -963,5 +963,304 @@ class PosApiController extends Controller
         return response()->json(['success' => true, 'message' => 'Shift berhasil ditutup']);
     }
 
-   
+    // ==============================================
+    // CRUD KATEGORI PRODUK POS
+    // ==============================================
+    public function getCategories(Request $request)
+    {
+        try {
+            $user = Auth::user() ?? auth('sanctum')->user();
+            if (!$user) return response()->json(['success' => false, 'message' => 'Unauthorized'], 401);
+
+            $storeId = $user->parent_id ?? $user->id_pengguna ?? $user->id;
+
+            $categories = \App\Models\PosCategory::where('store_id', $storeId)
+                ->orderBy('name', 'asc')
+                ->get();
+
+            return response()->json(['success' => true, 'data' => $categories]);
+        } catch (\Throwable $e) {
+            return response()->json(['success' => false, 'message' => 'Gagal: ' . $e->getMessage()], 500);
+        }
+    }
+
+    public function storeCategory(Request $request)
+    {
+        $request->validate([
+            'name'        => 'required|string|max:150',
+            'description' => 'nullable|string'
+        ]);
+
+        $user = Auth::user() ?? auth('sanctum')->user();
+        if (!$user) return response()->json(['success' => false, 'message' => 'Unauthorized'], 401);
+
+        try {
+            $storeId = $user->parent_id ?? $user->id_pengguna ?? $user->id;
+
+            $category = \App\Models\PosCategory::create([
+                'store_id'    => $storeId,
+                'name'        => $request->name,
+                'description' => $request->description,
+            ]);
+
+            return response()->json(['success' => true, 'message' => 'Kategori berhasil ditambahkan', 'data' => $category]);
+        } catch (\Throwable $e) {
+            return response()->json(['success' => false, 'message' => 'Gagal: ' . $e->getMessage()], 500);
+        }
+    }
+
+    public function updateCategory(Request $request, $id)
+    {
+        $request->validate([
+            'name'        => 'required|string|max:150',
+            'description' => 'nullable|string'
+        ]);
+
+        $user = Auth::user() ?? auth('sanctum')->user();
+        if (!$user) return response()->json(['success' => false, 'message' => 'Unauthorized'], 401);
+
+        try {
+            $storeId = $user->parent_id ?? $user->id_pengguna ?? $user->id;
+            $category = \App\Models\PosCategory::where('store_id', $storeId)->find($id);
+            if (!$category) return response()->json(['success' => false, 'message' => 'Kategori tidak ditemukan'], 404);
+
+            $category->update([
+                'name'        => $request->name,
+                'description' => $request->description,
+            ]);
+
+            return response()->json(['success' => true, 'message' => 'Kategori berhasil diperbarui', 'data' => $category]);
+        } catch (\Throwable $e) {
+            return response()->json(['success' => false, 'message' => 'Gagal: ' . $e->getMessage()], 500);
+        }
+    }
+
+    public function destroyCategory($id)
+    {
+        $user = Auth::user() ?? auth('sanctum')->user();
+        if (!$user) return response()->json(['success' => false, 'message' => 'Unauthorized'], 401);
+
+        try {
+            $storeId = $user->parent_id ?? $user->id_pengguna ?? $user->id;
+            $category = \App\Models\PosCategory::where('store_id', $storeId)->find($id);
+            if (!$category) return response()->json(['success' => false, 'message' => 'Kategori tidak ditemukan'], 404);
+
+            $category->delete();
+            return response()->json(['success' => true, 'message' => 'Kategori berhasil dihapus']);
+        } catch (\Throwable $e) {
+            return response()->json(['success' => false, 'message' => 'Gagal: ' . $e->getMessage()], 500);
+        }
+    }
+
+    // ==============================================
+    // CRUD PROMO & DISKON POS
+    // ==============================================
+    public function getPromos(Request $request)
+    {
+        try {
+            $user = Auth::user() ?? auth('sanctum')->user();
+            if (!$user) return response()->json(['success' => false, 'message' => 'Unauthorized'], 401);
+
+            $storeId = $user->parent_id ?? $user->id_pengguna ?? $user->id;
+
+            $promos = \App\Models\PosPromo::where('store_id', $storeId)
+                ->orderBy('id', 'desc')
+                ->get();
+
+            return response()->json(['success' => true, 'data' => $promos]);
+        } catch (\Throwable $e) {
+            return response()->json(['success' => false, 'message' => 'Gagal: ' . $e->getMessage()], 500);
+        }
+    }
+
+    public function storePromo(Request $request)
+    {
+        $request->validate([
+            'name'         => 'required|string|max:150',
+            'code'         => 'nullable|string|max:50',
+            'type'         => 'required|in:percentage,fixed',
+            'value'        => 'required|numeric|min:1',
+            'min_purchase' => 'nullable|numeric|min:0',
+            'is_active'    => 'nullable',
+            'description'  => 'nullable|string'
+        ]);
+
+        $user = Auth::user() ?? auth('sanctum')->user();
+        if (!$user) return response()->json(['success' => false, 'message' => 'Unauthorized'], 401);
+
+        try {
+            $storeId = $user->parent_id ?? $user->id_pengguna ?? $user->id;
+
+            $promo = \App\Models\PosPromo::create([
+                'store_id'     => $storeId,
+                'name'         => $request->name,
+                'code'         => $request->code,
+                'type'         => $request->type,
+                'value'        => $request->value,
+                'min_purchase' => $request->min_purchase ?? 0,
+                'is_active'    => $request->is_active ?? 1,
+                'description'  => $request->description,
+            ]);
+
+            return response()->json(['success' => true, 'message' => 'Promo berhasil dibuat', 'data' => $promo]);
+        } catch (\Throwable $e) {
+            return response()->json(['success' => false, 'message' => 'Gagal: ' . $e->getMessage()], 500);
+        }
+    }
+
+    public function updatePromo(Request $request, $id)
+    {
+        $request->validate([
+            'name'         => 'required|string|max:150',
+            'code'         => 'nullable|string|max:50',
+            'type'         => 'required|in:percentage,fixed',
+            'value'        => 'required|numeric|min:1',
+            'min_purchase' => 'nullable|numeric|min:0',
+            'is_active'    => 'nullable',
+            'description'  => 'nullable|string'
+        ]);
+
+        $user = Auth::user() ?? auth('sanctum')->user();
+        if (!$user) return response()->json(['success' => false, 'message' => 'Unauthorized'], 401);
+
+        try {
+            $storeId = $user->parent_id ?? $user->id_pengguna ?? $user->id;
+            $promo = \App\Models\PosPromo::where('store_id', $storeId)->find($id);
+            if (!$promo) return response()->json(['success' => false, 'message' => 'Promo tidak ditemukan'], 404);
+
+            $promo->update([
+                'name'         => $request->name,
+                'code'         => $request->code,
+                'type'         => $request->type,
+                'value'        => $request->value,
+                'min_purchase' => $request->min_purchase ?? 0,
+                'is_active'    => $request->is_active ?? 1,
+                'description'  => $request->description,
+            ]);
+
+            return response()->json(['success' => true, 'message' => 'Promo berhasil diperbarui', 'data' => $promo]);
+        } catch (\Throwable $e) {
+            return response()->json(['success' => false, 'message' => 'Gagal: ' . $e->getMessage()], 500);
+        }
+    }
+
+    public function destroyPromo($id)
+    {
+        $user = Auth::user() ?? auth('sanctum')->user();
+        if (!$user) return response()->json(['success' => false, 'message' => 'Unauthorized'], 401);
+
+        try {
+            $storeId = $user->parent_id ?? $user->id_pengguna ?? $user->id;
+            $promo = \App\Models\PosPromo::where('store_id', $storeId)->find($id);
+            if (!$promo) return response()->json(['success' => false, 'message' => 'Promo tidak ditemukan'], 404);
+
+            $promo->delete();
+            return response()->json(['success' => true, 'message' => 'Promo berhasil dihapus']);
+        } catch (\Throwable $e) {
+            return response()->json(['success' => false, 'message' => 'Gagal: ' . $e->getMessage()], 500);
+        }
+    }
+
+    // ==============================================
+    // CRUD PELANGGAN POS
+    // ==============================================
+    public function getCustomers(Request $request)
+    {
+        try {
+            $user = Auth::user() ?? auth('sanctum')->user();
+            if (!$user) return response()->json(['success' => false, 'message' => 'Unauthorized'], 401);
+
+            $storeId = $user->parent_id ?? $user->id_pengguna ?? $user->id;
+
+            $customers = \App\Models\PosCustomer::where('store_id', $storeId)
+                ->orderBy('name', 'asc')
+                ->get();
+
+            return response()->json(['success' => true, 'data' => $customers]);
+        } catch (\Throwable $e) {
+            return response()->json(['success' => false, 'message' => 'Gagal: ' . $e->getMessage()], 500);
+        }
+    }
+
+    public function storeCustomer(Request $request)
+    {
+        $request->validate([
+            'name'    => 'required|string|max:150',
+            'phone'   => 'nullable|string|max:30',
+            'email'   => 'nullable|email|max:150',
+            'address' => 'nullable|string',
+            'notes'   => 'nullable|string'
+        ]);
+
+        $user = Auth::user() ?? auth('sanctum')->user();
+        if (!$user) return response()->json(['success' => false, 'message' => 'Unauthorized'], 401);
+
+        try {
+            $storeId = $user->parent_id ?? $user->id_pengguna ?? $user->id;
+
+            $customer = \App\Models\PosCustomer::create([
+                'store_id' => $storeId,
+                'name'     => $request->name,
+                'phone'    => $request->phone,
+                'email'    => $request->email,
+                'address'  => $request->address,
+                'notes'    => $request->notes,
+            ]);
+
+            return response()->json(['success' => true, 'message' => 'Pelanggan berhasil ditambahkan', 'data' => $customer]);
+        } catch (\Throwable $e) {
+            return response()->json(['success' => false, 'message' => 'Gagal: ' . $e->getMessage()], 500);
+        }
+    }
+
+    public function updateCustomer(Request $request, $id)
+    {
+        $request->validate([
+            'name'    => 'required|string|max:150',
+            'phone'   => 'nullable|string|max:30',
+            'email'   => 'nullable|email|max:150',
+            'address' => 'nullable|string',
+            'notes'   => 'nullable|string'
+        ]);
+
+        $user = Auth::user() ?? auth('sanctum')->user();
+        if (!$user) return response()->json(['success' => false, 'message' => 'Unauthorized'], 401);
+
+        try {
+            $storeId = $user->parent_id ?? $user->id_pengguna ?? $user->id;
+            $customer = \App\Models\PosCustomer::where('store_id', $storeId)->find($id);
+            if (!$customer) return response()->json(['success' => false, 'message' => 'Pelanggan tidak ditemukan'], 404);
+
+            $customer->update([
+                'name'    => $request->name,
+                'phone'   => $request->phone,
+                'email'   => $request->email,
+                'address' => $request->address,
+                'notes'   => $request->notes,
+            ]);
+
+            return response()->json(['success' => true, 'message' => 'Data pelanggan berhasil diperbarui', 'data' => $customer]);
+        } catch (\Throwable $e) {
+            return response()->json(['success' => false, 'message' => 'Gagal: ' . $e->getMessage()], 500);
+        }
+    }
+
+    public function destroyCustomer($id)
+    {
+        $user = Auth::user() ?? auth('sanctum')->user();
+        if (!$user) return response()->json(['success' => false, 'message' => 'Unauthorized'], 401);
+
+        try {
+            $storeId = $user->parent_id ?? $user->id_pengguna ?? $user->id;
+            $customer = \App\Models\PosCustomer::where('store_id', $storeId)->find($id);
+            if (!$customer) return response()->json(['success' => false, 'message' => 'Pelanggan tidak ditemukan'], 404);
+
+            $customer->delete();
+            return response()->json(['success' => true, 'message' => 'Pelanggan berhasil dihapus']);
+        } catch (\Throwable $e) {
+            return response()->json(['success' => false, 'message' => 'Gagal: ' . $e->getMessage()], 500);
+        }
+    }
+
+
 }
