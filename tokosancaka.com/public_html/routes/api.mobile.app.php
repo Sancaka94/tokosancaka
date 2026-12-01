@@ -328,9 +328,6 @@ Route::prefix('seller')->group(function () {
     Route::post('/user/activate-doku', [\App\Http\Controllers\Api\Mobile\UserUpgradeController::class, 'activateDoku']);
 
 
-    // --- B. DASHBOARD (Otomatis menyesuaikan Role) ---
-    // Route::get('/dashboard', [\App\Http\Controllers\Api\Mobile\DashboardController::class, 'index']);
-
     Route::post('/save-push-token', [\App\Http\Controllers\Api\Mobile\ChatController::class, 'savePushToken']);
 
 
