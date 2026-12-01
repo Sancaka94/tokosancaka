@@ -37,6 +37,7 @@ use App\Http\Controllers\Api\Mobile\KomisiMobileController;
 use App\Http\Controllers\Api\Mobile\PenggunaController;
 use App\Http\Controllers\Api\Mobile\PosApiController;
 use App\Http\Controllers\Api\Mobile\UserUpgradeController;
+use App\Http\Controllers\Api\Mobile\KaryawanApiController;
 
 Route::post('/log-frontend', [ApiMapboxController::class, 'log_frontend']);
 
