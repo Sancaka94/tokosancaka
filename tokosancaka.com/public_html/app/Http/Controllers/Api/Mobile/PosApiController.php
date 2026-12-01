@@ -73,42 +73,63 @@ class PosApiController extends Controller
     public function processTransaction(Request $request)
     {
         $request->validate([
-            'payment_method' => 'required|string',
-            'amount_paid'    => 'required|numeric',
-            'items'          => 'required|array|min:1',
+            'payment_method'  => 'required|string',
+            'amount_paid'     => 'required|numeric',
+            'items'           => 'required|array|min:1',
+            'subtotal'        => 'nullable|numeric|min:0',
+            'discount_amount' => 'nullable|numeric|min:0',
+            'promo_code'      => 'nullable|string|max:50',
+            'customer_name'   => 'nullable|string|max:150',
         ]);
 
         $user = Auth::user() ?? auth('sanctum')->user();
-        if (!$user) return response()->json(['success' => false, 'message' => 'Unauthorized'], 401);
+        if (!$user) {
+            return response()->json(['success' => false, 'message' => 'Unauthorized'], 401);
+        }
 
         DB::beginTransaction();
         try {
             $invoiceNumber = 'POS-' . date('YmdHis') . rand(10, 99);
-            $grandTotal = collect($request->items)->sum(function($item) {
+
+            // Hitung ulang subtotal dari item untuk mencegah manipulasi nominal
+            $calculatedSubtotal = collect($request->items)->sum(function ($item) {
                 return $item['price'] * $item['qty'];
             });
+
+            $discountAmount = max(0, min((float) ($request->discount_amount ?? 0), $calculatedSubtotal));
+            $grandTotal     = max(0, $calculatedSubtotal - $discountAmount);
+
+            $customerName = trim((string) ($request->customer_name ?? ''));
+            if ($customerName === '') {
+                $customerName = 'Pelanggan Umum';
+            }
+
+            $promoCode = trim((string) ($request->promo_code ?? ''));
+            $promoCode = $promoCode !== '' ? strtoupper($promoCode) : null;
 
             $isQris = strtoupper($request->payment_method) === 'QRIS';
             $status = $isQris ? 'pending' : 'paid';
 
-            // 🔥 KUNCI PERBAIKAN: Pesanan menjadi milik Toko (Owner)
+            // ID Pemilik Toko (Owner)
             $storeId = $user->parent_id ?? $user->id_pengguna ?? $user->id;
 
-            // 🔥 TANGKAP NAMA OPERATOR / KARYAWAN YANG SEDANG LOGIN
+            // Nama Kasir / Operator yang login
             $operatorName = $user->nama_lengkap ?? 'Kasir';
 
             $order = Order::create([
                 'invoice_number'   => $invoiceNumber,
-                'user_id'          => $storeId, // ID Pemilik Toko
-                'subtotal'         => $grandTotal,
+                'user_id'          => $storeId,
+                'subtotal'         => $calculatedSubtotal,
+                'discount_amount'  => $discountAmount,
                 'shipping_cost'    => 0,
                 'shipping_method'  => 'Di Tempat (POS)',
-                // 🔥 SIMPAN NAMA KASIR DI SINI AGAR TIDAK PERLU UBAH DATABASE
                 'shipping_address' => $operatorName,
+                'customer_name'    => $customerName,
+                'promo_code'       => $promoCode,
                 'total_amount'     => $grandTotal,
                 'payment_method'   => $request->payment_method,
                 'status'           => $status,
-                'type'             => 'pos'
+                'type'             => 'pos',
             ]);
 
             foreach ($request->items as $item) {
@@ -116,28 +137,37 @@ class PosApiController extends Controller
                     'order_id'   => $order->id,
                     'product_id' => $item['id'],
                     'quantity'   => $item['qty'],
-                    'price'      => $item['price']
+                    'price'      => $item['price'],
                 ]);
 
                 // Kurangi stok produk secara langsung
                 Product::where('id', $item['id'])->decrement('stock', $item['qty']);
             }
 
+            // Sinkronkan statistik pelanggan jika bukan "Pelanggan Umum" & terdaftar di pos_customers
+            if (strtolower($customerName) !== 'pelanggan umum') {
+                $customer = \App\Models\PosCustomer::where('store_id', $storeId)
+                    ->whereRaw('LOWER(name) = ?', [strtolower($customerName)])
+                    ->first();
+
+                if ($customer) {
+                    $customer->increment('total_transactions', 1);
+                    $customer->increment('total_spent', $grandTotal);
+                }
+            }
+
             $paymentUrl = null;
 
-            // Jika QRIS, request ke DANA MPM Generate API
+            // Jika QRIS, request ke DANA MPM Generate API menggunakan $grandTotal setelah diskon
             if ($isQris) {
-                // Panggil Helper MPM QRIS
                 $danaRes = $this->generateDanaQrisMpm($invoiceNumber, $grandTotal);
 
                 if (!$danaRes['success']) {
                     throw new \Exception($danaRes['message']);
                 }
 
-                // Gunakan qr_content (Raw String) atau qr_image (Base64)
                 $paymentUrl = $danaRes['qr_content'] ?? $danaRes['qr_image'];
 
-                // Simpan data QRIS ke database agar bisa dimuat ulang di Riwayat Kasir
                 $order->payment_url = $paymentUrl;
                 $order->save();
             }
@@ -147,13 +177,16 @@ class PosApiController extends Controller
             return response()->json([
                 'success' => true,
                 'message' => $isQris ? 'Menunggu Pembayaran QRIS DANA' : 'Transaksi berhasil!',
-                'data' => [
-                    'invoice'     => $invoiceNumber,
-                    'total'       => $grandTotal,
-                    'payment_url' => $paymentUrl
-                ]
+                'data'    => [
+                    'invoice'         => $invoiceNumber,
+                    'customer_name'   => $customerName,
+                    'promo_code'      => $promoCode,
+                    'subtotal'        => $calculatedSubtotal,
+                    'discount_amount' => $discountAmount,
+                    'total'           => $grandTotal,
+                    'payment_url'     => $paymentUrl,
+                ],
             ]);
-
         } catch (\Throwable $e) {
             DB::rollBack();
             return response()->json(['success' => false, 'message' => 'Gagal: ' . $e->getMessage()], 500);
@@ -164,18 +197,26 @@ class PosApiController extends Controller
     {
         try {
             $user = Auth::user() ?? auth('sanctum')->user();
-            if (!$user) return response()->json(['success' => false, 'message' => 'Unauthorized'], 401);
+            if (!$user) {
+                return response()->json(['success' => false, 'message' => 'Unauthorized'], 401);
+            }
 
-            // 🔥 KUNCI PERBAIKAN: Gunakan ID Toko
             $storeId = $user->parent_id ?? $user->id_pengguna ?? $user->id;
 
             $history = Order::with(['items.product'])
-                ->where('user_id', $storeId) // <--- Ubah ini jadi $storeId
+                ->where('user_id', $storeId)
                 ->where('shipping_method', 'Di Tempat (POS)')
                 ->orderBy('created_at', 'desc')
                 ->get();
 
             $history->map(function ($order) {
+                // Pastikan field pelanggan, promo, subtotal & diskon selalu eksplisit dan aman dari NULL
+                $order->customer_name   = !empty(trim((string) $order->customer_name)) ? $order->customer_name : 'Pelanggan Umum';
+                $order->promo_code      = !empty(trim((string) $order->promo_code)) ? strtoupper($order->promo_code) : null;
+                $order->subtotal        = (float) ($order->subtotal ?? $order->total_amount ?? 0);
+                $order->discount_amount = (float) ($order->discount_amount ?? 0);
+                $order->operator_name   = $order->shipping_address ?? 'Admin';
+
                 if ($order->items) {
                     $order->items->map(function ($item) {
                         if ($item->product) {
