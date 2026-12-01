@@ -121,6 +121,18 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::post('/shift/cash-flow', [PosApiController::class, 'cashFlowShift']);
     });
 
+    // ==========================================
+    // MODULE: KARYAWAN / KASIR POS (TARUH SEJAJAR DI SINI)
+    // ==========================================
+    Route::prefix('karyawan')->group(function () {
+        Route::get('/list', [KaryawanApiController::class, 'index']);
+        Route::post('/register', [KaryawanApiController::class, 'store']);
+        Route::post('/update/{id}', [KaryawanApiController::class, 'update']);
+        Route::post('/toggle-akses', [KaryawanApiController::class, 'toggleAkses']);
+        Route::post('/bulk-delete', [KaryawanApiController::class, 'bulkDelete']);
+        Route::delete('/{id}', [KaryawanApiController::class, 'destroy']);
+    });
+
 });
 
 /*
