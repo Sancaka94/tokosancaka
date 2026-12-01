@@ -80,7 +80,7 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('/call/helpdesk', [ApiMapboxController::class, 'call_helpdesk']);
 
     Route::post('/call/reject', [ApiMapboxController::class, 'reject_call_helpdesk']);
-    
+
     // ==========================================
     // MODULE: POS / KASIR OFFLINE
     // ==========================================
