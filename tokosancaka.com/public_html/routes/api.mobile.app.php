@@ -79,6 +79,7 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('/call/helpdesk', [ApiMapboxController::class, 'call_helpdesk']);
 
     Route::post('/call/reject', [ApiMapboxController::class, 'reject_call_helpdesk']);
+    
     // ==========================================
     // MODULE: POS / KASIR OFFLINE
     // ==========================================
@@ -94,6 +95,24 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::put('/products/{id}', [PosApiController::class, 'updateProduct']); // Edit
         Route::delete('/products/{id}', [PosApiController::class, 'destroyProduct']); // Hapus Satuan
         Route::post('/products/bulk-delete', [PosApiController::class, 'bulkDestroyProducts']); // Hapus Massal
+
+        // --- ROUTE CRUD KATEGORI PRODUK POS (app/pos/category.tsx) ---
+        Route::get('/categories', [PosApiController::class, 'getCategories']);
+        Route::post('/categories', [PosApiController::class, 'storeCategory']);
+        Route::put('/categories/{id}', [PosApiController::class, 'updateCategory']);
+        Route::delete('/categories/{id}', [PosApiController::class, 'destroyCategory']);
+
+        // --- ROUTE CRUD PROMO & DISKON POS (app/pos/promo.tsx) ---
+        Route::get('/promos', [PosApiController::class, 'getPromos']);
+        Route::post('/promos', [PosApiController::class, 'storePromo']);
+        Route::put('/promos/{id}', [PosApiController::class, 'updatePromo']);
+        Route::delete('/promos/{id}', [PosApiController::class, 'destroyPromo']);
+
+        // --- ROUTE CRUD PELANGGAN POS (app/pos/pelanggan.tsx) ---
+        Route::get('/customers', [PosApiController::class, 'getCustomers']);
+        Route::post('/customers', [PosApiController::class, 'storeCustomer']);
+        Route::put('/customers/{id}', [PosApiController::class, 'updateCustomer']);
+        Route::delete('/customers/{id}', [PosApiController::class, 'destroyCustomer']);
 
         Route::get('/karyawan-shifts', [PosApiController::class, 'getKaryawanShifts']);
         Route::get('/shift/status', [PosApiController::class, 'getShiftStatus']);
