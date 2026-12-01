@@ -15,7 +15,7 @@ class User extends Authenticatable
 {
     use HasApiTokens, HasFactory, Notifiable, SoftDeletes;
 
-    protected $table = 'Pengguna';
+    protected $table = 'pengguna';
     protected $primaryKey = 'id_pengguna';
     public $incrementing = true;
     protected $keyType = 'int';
