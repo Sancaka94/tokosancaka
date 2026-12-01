@@ -22,7 +22,7 @@ return [
     |--------------------------------------------------------------------------
     */
 
-    'guards' => [
+   'guards' => [
         'web' => [
             'driver' => 'session',
             'provider' => 'users',
@@ -31,21 +31,14 @@ return [
         'sanctum' => [
             'driver' => 'sanctum',
             'provider' => 'users',
-            'hash' => false,
+            'provider' => 'users', // Pastikan mengarah ke provider yang sama
         ],
     ],
-
-    /*
-    |--------------------------------------------------------------------------
-    | User Providers
-    |--------------------------------------------------------------------------
-    */
 
     'providers' => [
         'users' => [
             'driver' => 'eloquent',
-            // Memastikan model Pengguna terdeteksi secara otomatis untuk autentikasi token Sanctum
-            'model' => env('AUTH_MODEL', class_exists(Pengguna::class) ? Pengguna::class : User::class),
+            'model' => App\Models\User::class,
         ],
     ],
 
