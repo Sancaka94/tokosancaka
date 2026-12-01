@@ -329,7 +329,7 @@ Route::prefix('seller')->group(function () {
 
 
     // --- B. DASHBOARD (Otomatis menyesuaikan Role) ---
-    Route::get('/dashboard', [\App\Http\Controllers\Api\Mobile\DashboardController::class, 'index']);
+    // Route::get('/dashboard', [\App\Http\Controllers\Api\Mobile\DashboardController::class, 'index']);
 
     Route::post('/save-push-token', [\App\Http\Controllers\Api\Mobile\ChatController::class, 'savePushToken']);
 
