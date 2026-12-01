@@ -118,6 +118,16 @@ class User extends Authenticatable
     }
 
     /**
+     * Get the primary key for the model.
+     *
+     * @return string
+     */
+    public function getKeyName()
+    {
+        return 'id_pengguna';
+    }
+
+    /**
      * Override getter password autentikasi Laravel
      */
     public function getAuthPassword(): string
