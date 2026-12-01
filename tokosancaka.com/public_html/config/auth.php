@@ -32,7 +32,7 @@ return [
         // Guard Sanctum untuk API Mobile (Sancaka Mail & Driver)
         'sanctum' => [
             'driver' => 'sanctum',
-            'provider' => 'users',
+            'provider' => null,
             'hash' => false,
         ],
 
