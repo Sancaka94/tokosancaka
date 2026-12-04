@@ -75,6 +75,67 @@ class InvoicePesananController extends Controller
             }
         }
 
+        // =========================================================================
+        // 4.5. AUTO-CHECK STATUS OTTOPAY SAAT HALAMAN INVOICE DIBUKA / DI-REFRESH
+        // =========================================================================
+        $currentMethod = strtoupper($isAutokirim ? ($autokirim->metode_pembayaran ?? '') : ($pesanan->payment_method ?? ''));
+        $currentStatus = strtoupper($isAutokirim ? ($autokirim->status ?? '') : ($pesanan->status_pesanan ?? ''));
+
+        if ($currentMethod === 'OTTOPAY' && in_array($currentStatus, ['MENUNGGU PEMBAYARAN', 'PENDING', 'UNPAID', ''])) {
+            try {
+                $merchantId = config('services.ottopay.merchant_id');
+                $apiKey     = config('services.ottopay.api_key');
+                $baseUrl    = rtrim(config('services.ottopay.base_url', 'https://dev-secure.ottopay.id'), '/');
+
+                if ($merchantId && $apiKey) {
+                    $trxRef = $isAutokirim ? $autokirim->order_id : $pesanan->nomor_invoice;
+                    $bodyCheck = ['trxRef' => (string) $trxRef];
+
+                    $timestamp = (string) time();
+                    $ottoCtrl  = app(\App\Http\Controllers\Api\OttoPayWebhookController::class);
+                    $signature = $ottoCtrl->generateOttoSignature($bodyCheck, $timestamp, $apiKey);
+
+                    $checkRes = Http::withHeaders([
+                        'Timestamp'     => $timestamp,
+                        'Authorization' => 'Basic ' . base64_encode($merchantId),
+                        'Signature'     => $signature,
+                        'Content-Type'  => 'application/json',
+                    ])->timeout(15)->post($baseUrl . '/sp/service/v3.0.0/api/checkstatus', $bodyCheck);
+
+                    $checkData = $checkRes->json();
+
+                    if (($checkData['responseCode'] ?? '') === '00' && ($checkData['transactionStatusCode'] ?? '') === 'S') {
+                        if (!$isAutokirim && $pesanan) {
+                            \App\Http\Controllers\Admin\PesananController::processPesananCallback(
+                                $pesanan->nomor_invoice,
+                                'PAID',
+                                $checkData
+                            );
+                            $pesanan->refresh();
+                        } elseif ($isAutokirim && $autokirim && empty($autokirim->awb_number)) {
+                            $origin = AutoKirim::where('district_id', $autokirim->pengirim_district_id)
+                                ->orWhere('zip', trim($autokirim->pengirim_kodepos))->first();
+                            $destination = AutoKirim::where('district_id', $autokirim->penerima_district_id)
+                                ->orWhere('zip', trim($autokirim->penerima_kodepos))->first();
+
+                            if ($origin && $destination) {
+                                $autokirimCtrl = new \App\Http\Controllers\PesananAutokirimController();
+                                $awbResult = $autokirimCtrl->_executeAutokirimApi($autokirim, $origin, $destination, null);
+                                $autokirim->awb_number = $awbResult['awb'] ?? null;
+                                $autokirim->tlc_code = $awbResult['reff_2'] ?? null;
+                                $autokirim->reff_1 = $awbResult['reff_1'] ?? null;
+                                $autokirim->pickup_point_code = $awbResult['pickup'] ?? null;
+                                $autokirim->status = 'booking_created';
+                                $autokirim->save();
+                            }
+                        }
+                    }
+                }
+            } catch (\Exception $e) {
+                Log::error("Gagal checkstatus OttoPay di Invoice: " . $e->getMessage());
+            }
+        }
+
         // LAKUKAN MAPPING JIKA PESANAN AUTOKIRIM
         if ($isAutokirim && $autokirim) {
             // LAKUKAN MAPPING (Persis seperti di PesananAutokirimController@cetakInvoice)
@@ -517,6 +578,84 @@ class InvoicePesananController extends Controller
                 } else {
                     $errorCode = $result['responseCode'] ?? 'N/A';
                     return back()->with('error', 'Gagal dari DANA: ' . ($result['responseMessage'] ?? 'Unknown Error') . ' (Code: ' . $errorCode . ')');
+                }
+            }
+
+            // 4.5. JIKA PILIH OTTOPAY (HOSTED SECURE PAGE v3.0.5)
+            elseif ($gateway === 'OTTOPAY') {
+                Log::info('OTTOPAY START for Invoice: ' . $nomorInvoiceFix);
+
+                $merchantId = config('services.ottopay.merchant_id');
+                $apiKey     = config('services.ottopay.api_key');
+                $baseUrl    = rtrim(config('services.ottopay.base_url', 'https://dev-secure.ottopay.id'), '/');
+
+                if (!$merchantId || !$apiKey) {
+                    return back()->with('error', 'Kredensial OttoPay (Merchant ID / API Key) belum diatur di .env.');
+                }
+
+                // Format nomor HP ke 628xxx (sesuai contoh dokumen OttoPay: 6283833507372)
+                $cleanPhone = preg_replace('/[^0-9]/', '', (string) $receiverPhone);
+                if (str_starts_with($cleanPhone, '0')) {
+                    $cleanPhone = '62' . substr($cleanPhone, 1);
+                } elseif (!str_starts_with($cleanPhone, '62')) {
+                    $cleanPhone = '6285745808809';
+                }
+
+                // OrderId OttoPay wajib unik & panjang 7 - 32 karakter (Halaman 7 PDF)
+                $ottoOrderId = substr(preg_replace('/[^a-zA-Z0-9\-]/', '', $nomorInvoiceFix), 0, 32);
+                if (strlen($ottoOrderId) < 7) {
+                    $ottoOrderId = str_pad($ottoOrderId, 7, '0', STR_PAD_LEFT);
+                }
+
+                // Pisahkan firstName dan lastName
+                $nameParts = explode(' ', trim($receiverName ?: 'Customer Sancaka'), 2);
+                $firstName = $nameParts[0];
+                $lastName  = $nameParts[1] ?? $firstName;
+
+                // Body Request sesuai Section 1.1 Request Payment Url (Halaman 7-9 PDF)
+                // Catatan: Jangan kirim promoCode jika kosong (Halaman 7 PDF)
+                $bodyArray = [
+                    'customerDetails' => [
+                        'email'     => 'customer@tokosancaka.com',
+                        'firstName' => $firstName,
+                        'lastName'  => $lastName,
+                        'phone'     => $cleanPhone,
+                    ],
+                    'expiryDuration' => '1h',
+                    'transactionDetails' => [
+                        'amount'        => (int) round($totalTagihan),
+                        'currency'      => 'IDR',
+                        'merchantName'  => 'SANCAKA EXPRESS 01',
+                        'orderId'       => $ottoOrderId,
+                        'paymentMethod' => 0, // 0 = Show All (QRIS, VA, Card)
+                    ],
+                ];
+
+                // Generate Signature HMAC-SHA512 sesuai Appendix E OttoPay v3.0.5
+                $timestamp = (string) time();
+                $ottoCtrl  = app(\App\Http\Controllers\Api\OttoPayWebhookController::class);
+                $signature = $ottoCtrl->generateOttoSignature($bodyArray, $timestamp, $apiKey);
+
+                $headers = [
+                    'Timestamp'     => $timestamp,
+                    'Authorization' => 'Basic ' . base64_encode($merchantId),
+                    'Signature'     => $signature,
+                    'Content-Type'  => 'application/json',
+                ];
+
+                $response = Http::withHeaders($headers)
+                    ->timeout(20)
+                    ->post($baseUrl . '/payment-services/v2.2.0/api/token', $bodyArray);
+
+                $resData = $response->json();
+                Log::info('OTTOPAY Create Payment Response:', $resData ?? []);
+
+                if (($resData['responseData']['statusCode'] ?? '') === '00' && !empty($resData['responseData']['endpointUrl'])) {
+                    $paymentUrl = $resData['responseData']['endpointUrl'];
+                } else {
+                    $errMsg = $resData['responseDesc']
+                        ?? ($resData['responseData']['statusMessage'] ?? 'Unknown Error dari OttoPay');
+                    return back()->with('error', 'Gagal membuat tagihan OttoPay: ' . $errMsg);
                 }
             }
             // 5. JIKA PILIH TRIPAY (OVO, DANA, VA MANDIRI, BNI, DLL)

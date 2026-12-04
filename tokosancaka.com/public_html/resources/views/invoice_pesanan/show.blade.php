@@ -573,6 +573,17 @@
                         <div class="flex flex-col"><span class="text-[13px] font-bold text-black">DOKU PAYMENT</span><span class="text-[11px] text-gray-500">VA, E-Wallet, CC Lokal</span></div>
                     </li>
 
+                    <li class="payment-option cursor-pointer flex items-center p-3 border border-gray-200 rounded-xl bg-white hover:border-black hover:shadow-md transition-all group" 
+                        data-value="OTTOPAY" 
+                        data-label="OttoPay Secure Page" 
+                        data-img="https://tokosancaka.com/public/assets/ottopay.png">
+                        <img src="https://tokosancaka.com/public/assets/ottopay.png" class="w-12 h-auto mr-4 object-contain" alt="OttoPay" onerror="this.src='https://placehold.co/80x40/00529C/FFFFFF?text=OTTOPAY'">
+                        <div class="flex flex-col">
+                            <span class="text-[13px] font-bold text-black">OTTOPAY</span>
+                            <span class="text-[11px] text-gray-500">QRIS, VA Bank, Kartu</span>
+                        </div>
+                    </li>
+
                     @php
                         $user = Auth::user();
                         $userDanaToken = $user ? $user->dana_access_token : null;
