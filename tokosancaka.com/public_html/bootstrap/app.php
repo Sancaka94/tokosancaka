@@ -62,6 +62,7 @@ return Application::configure(basePath: dirname(__DIR__))
             'api/callback/autokirim',
             'facebook/webhook',
             'api/facebook/webhook',
+            'payment/otto/*',
 
             ]);
 

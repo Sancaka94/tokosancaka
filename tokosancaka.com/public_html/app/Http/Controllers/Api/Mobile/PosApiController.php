@@ -1318,5 +1318,16 @@ class PosApiController extends Controller
         }
     }
 
+    public function downloadInvoicePdf($invoice)
+{
+    $order = \App\Models\PosOrder::with(['items.product', 'user'])
+        ->where('invoice_number', $invoice)
+        ->firstOrFail();
+
+    $pdf = \Barryvdh\DomPDF\Facade\Pdf::loadView('pdf.pos_invoice', compact('order'))
+        ->setPaper([0, 0, 226.77, 600], 'portrait'); // Ukuran kertas thermal 80mm
+
+    return $pdf->download("Invoice-{$order->invoice_number}.pdf");
+}
 
 }

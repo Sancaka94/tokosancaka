@@ -249,6 +249,8 @@ Route::get('/suratjalan/download/{kode_surat_jalan}', [ScanSpxController::class,
 
 Route::get('/pos/download-qris/{invoice}', [PosApiController::class, 'downloadQris']);
 
+Route::get('/pos/invoice-pdf/{invoice}', [PosApiController::class, 'downloadInvoicePdf']);
+
 // =========================================================================
 // 2. PROTECTED ROUTES (WAJIB BAWA TOKEN DARI HP - SANCTUM)
 // =========================================================================

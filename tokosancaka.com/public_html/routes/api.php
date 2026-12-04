@@ -60,6 +60,13 @@ use App\Http\Controllers\Api\Mobile\ApiSettingMobileOjekController;
 use App\Http\Controllers\PesananAutokirimController;
 use App\Http\Controllers\Api\FacebookWebhookController;
 
+// 1. Tambahkan di bagian atas (bersama use statement lainnya)
+use App\Http\Controllers\Api\OttoPayWebhookController;
+
+// 2. Tambahkan di bagian rute webhook publik (bersama webhook iPaymu, DOKU, Midtrans, dll)
+Route::post('/webhook/ottopay', [OttoPayWebhookController::class, 'handleCallback'])
+    ->name('webhook.ottopay');
+
 
 
 // Route untuk verifikasi awal (GET)

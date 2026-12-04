@@ -100,6 +100,13 @@ return [
                                     : 'https://api.sandbox.dana.id',
     ],
 
+    'ottopay' => [
+        'merchant_id'   => env('OTTOPAY_MERCHANT_ID'),
+        'api_key'       => env('OTTOPAY_API_KEY'),
+        'is_production' => env('OTTOPAY_IS_PRODUCTION', false),
+        'base_url'      => env('OTTOPAY_BASE_URL', 'https://dev-secure.ottopay.id'),
+    ],
+
     'midtrans' => [
         'is_production' => env('MIDTRANS_IS_PRODUCTION', false),
 
