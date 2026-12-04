@@ -9,7 +9,7 @@
     <!-- Load QRCode.js untuk BCA QRIS -->
     <script src="https://cdn.jsdelivr.net/npm/qrcodejs/qrcode.min.js"></script>
 
-    <!-- ✅ TAMBAHAN: Library untuk Cetak PDF Persis Tampilan Blade -->
+    <!-- Library untuk Cetak PDF Persis Tampilan Blade -->
     <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 
@@ -47,7 +47,7 @@
             .no-print { display: none !important; }
             * { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
 
-            /* FIX MUTLAK: Paksa header turun sejauh 5rem khusus saat Cetak Native browser */
+            /* Paksa header turun sejauh 5rem khusus saat Cetak Native browser */
             .header-print-fix { padding-top: 5rem !important; }
         }
     </style>
@@ -55,10 +55,13 @@
 <body id="bodyMain" class="bg-slate-100 text-black overflow-hidden relative min-h-screen flex items-center justify-center p-4">
 
     @php
-        $isPaid = strtoupper($nota->status ?? 'UNPAID') === 'PAID';
+        $isPaid = in_array(strtoupper($nota->status ?? 'UNPAID'), ['PAID', 'LUNAS', 'SUCCESS']);
+        // Otomatis buka kunci PIN jika baru saja redirect balik dari proses pembayaran
+        $autoUnlock = session()->has('success') || request()->has('token') || $isPaid;
     @endphp
 
     <!-- Modal PIN (Kunci Dokumen) -->
+    @if(!$autoUnlock)
     <div id="pinValidationModal" class="fixed inset-0 bg-slate-900/80 backdrop-blur-md z-[10000] flex items-center justify-center p-4 transition-opacity duration-300">
         <div class="bg-white rounded-2xl shadow-2xl p-8 max-w-sm w-full text-center relative z-[10001]">
             <div class="w-16 h-16 bg-slate-100 rounded-full flex items-center justify-center mx-auto mb-4 border-2 border-slate-200">
@@ -81,9 +84,10 @@
             </button>
         </div>
     </div>
+    @endif
 
     <!-- Wrapper Konten Utama -->
-    <div id="mainContentWrapper" class="w-full max-w-2xl bg-white rounded-2xl shadow-xl p-8 blur-xl opacity-20 pointer-events-none select-none transition-all duration-700 relative z-40 overflow-hidden">
+    <div id="mainContentWrapper" class="w-full max-w-2xl bg-white rounded-2xl shadow-xl p-8 {{ $autoUnlock ? 'mx-auto my-8' : 'blur-xl opacity-20 pointer-events-none select-none' }} transition-all duration-700 relative z-40 overflow-hidden">
 
         <!-- PITA STATUS DITAMPILKAN SELALU -->
         <div class="ribbon-wrapper">
@@ -92,7 +96,7 @@
             </div>
         </div>
 
-        <!-- ✅ TAMBAHAN: Tombol Aksi Print & PDF (Akan otomatis disembunyikan saat di-print) -->
+        <!-- Tombol Aksi Print & PDF (Akan otomatis disembunyikan saat di-print) -->
         <div class="flex flex-wrap gap-2 justify-center mb-6 no-print border-b border-gray-100 pb-4 relative z-50">
             <button onclick="window.print()" class="flex items-center gap-2 px-4 py-2 bg-gray-100 hover:bg-green-200 text-gray-700 text-sm font-bold rounded-lg transition-colors border border-gray-200 shadow-sm">
                 <i class="fas fa-print"></i> Cetak Print
@@ -102,24 +106,22 @@
             </button>
         </div>
 
-        <!-- 👇 UBAH BAGIAN HEADER INI 👇 -->
+        <!-- Header Nota -->
         <div id="headerInvoice" class="header-print-fix flex flex-col sm:flex-row justify-between items-center border-b border-gray-100 pb-6 mb-6">
             <div class="flex items-center gap-4 mb-4 sm:mb-0">
-                <img src="https://tokosancaka.com/storage/uploads/sancaka.png" alt="Sancaka" class="h-14 object-contain">
+                <img src="https://tokosancaka.com/storage/uploads/sancaka.png" alt="Sancaka" class="h-14 object-contain" onerror="this.src='https://placehold.co/150x50/FFFFFF/000000?text=SANCAKA'">
                 <div>
                     <h1 class="text-lg font-black uppercase">SANCAKA EXPRESS</h1>
                     <p class="text-xs text-gray-500">Powered By CV Sancaka Karya Hutama</p>
-                    <p class="text-xs text-gray-500">Jl.Dr.Wahidin No.18A Ketanggi Ngawi Jawa Timur 63211</p>
+                    <p class="text-xs text-gray-500">Jl. Dr. Wahidin No. 18A Ketanggi Ngawi Jawa Timur 63211</p>
                 </div>
             </div>
 
-            <!-- Posisi mepet mentok kanan sesuai request sebelumnya -->
             <div class="text-right relative z-50">
                 <p class="text-xs font-bold text-gray-400 uppercase tracking-widest mb-1">NOMOR NOTA</p>
                 <p class="text-md font-bold text-black whitespace-nowrap">{{ $nota->no_nota }}</p>
             </div>
         </div>
-        <!-- 👆 SAMPAI SINI 👆 -->
 
         <div class="grid grid-cols-2 gap-4 mb-8">
             <div class="bg-slate-50 p-4 rounded-xl border border-gray-100">
@@ -162,8 +164,15 @@
 
         <!-- AREA PEMBAYARAN DINAMIS -->
         <div class="mt-6 border-t border-gray-200 pt-6">
+            @if (session('success'))
+                <div class="bg-emerald-100 border border-emerald-400 text-emerald-800 px-4 py-3 rounded-lg relative mb-4 text-sm no-print" role="alert">
+                    <strong class="font-bold">Berhasil!</strong>
+                    <span class="block sm:inline">{{ session('success') }}</span>
+                </div>
+            @endif
+
             @if (session('error'))
-                <div class="bg-red-100 border border-red-400 text-red-700 px-4 py-3 rounded relative mb-4 text-sm no-print" role="alert">
+                <div class="bg-red-100 border border-red-400 text-red-700 px-4 py-3 rounded-lg relative mb-4 text-sm no-print" role="alert">
                     <strong class="font-bold">Error!</strong>
                     <span class="block sm:inline">{{ session('error') }}</span>
                 </div>
@@ -175,9 +184,9 @@
                         <i class="fas fa-check text-2xl text-green-500"></i>
                     </div>
                     <h3 class="text-xl font-bold text-black mb-1">Pembayaran Selesai</h3>
-                    <p class="text-sm text-gray-500">Terima kasih, pembayaran untuk Nota ini telah kami terima.</p>
+                    <p class="text-sm text-gray-500">Terima kasih, pembayaran untuk Nota ini telah kami terima{{ $nota->payment_method ? ' via ' . str_replace('_', ' ', $nota->payment_method) : '' }}.</p>
                 </div>
-            @elseif(!empty($nota->payment_url))
+            @elseif(!empty($nota->payment_url) && !request()->boolean('change_method'))
                 <!-- Jika URL/QRIS Pembayaran Sudah Di-Generate -->
                 <div class="bg-slate-50 border border-gray-200 rounded-xl p-6 text-center">
                     <p class="text-[11px] font-bold text-gray-400 uppercase tracking-wider mb-2">Menunggu Pembayaran</p>
@@ -187,16 +196,32 @@
                         <div class="bg-white p-3 rounded-lg border border-gray-200 inline-block mb-3 shadow-sm">
                             <div id="qrcode" class="flex justify-center mx-auto"></div>
                         </div>
+                        <div class="mt-2 no-print">
+                            <button onclick="window.location.reload()" class="inline-flex items-center gap-2 bg-emerald-600 text-white text-xs font-bold py-2.5 px-5 rounded-lg hover:bg-emerald-700 transition-colors shadow-sm">
+                                <i class="fas fa-sync-alt"></i> Cek Status Pembayaran
+                            </button>
+                        </div>
                     @else
                         <p class="text-sm font-semibold text-black mb-4">Lanjutkan Pembayaran via {{ str_replace('_', ' ', $nota->payment_method) }}</p>
-                        <a href="{{ $nota->payment_url }}" class="inline-block w-full sm:w-auto bg-black text-white font-bold py-3 px-8 rounded-lg shadow-lg hover:bg-gray-800 transition-colors no-print">
-                            <i class="fas fa-external-link-alt mr-2"></i> Lanjutkan Pembayaran
-                        </a>
+                        <div class="flex flex-col sm:flex-row items-center justify-center gap-3 no-print">
+                            <a href="{{ $nota->payment_url }}" class="inline-block w-full sm:w-auto bg-black text-white font-bold py-3 px-8 rounded-lg shadow-lg hover:bg-gray-800 transition-colors">
+                                <i class="fas fa-external-link-alt mr-2"></i> Lanjutkan Pembayaran
+                            </a>
+                            <button onclick="window.location.reload()" class="inline-flex items-center justify-center gap-2 w-full sm:w-auto bg-white border border-gray-300 text-black font-bold py-3 px-5 rounded-lg hover:border-black transition-colors">
+                                <i class="fas fa-sync-alt text-gray-500"></i> Cek Status
+                            </button>
+                        </div>
                     @endif
-                    <p class="text-xs text-gray-400 mt-4"><i class="fas fa-info-circle mr-1"></i> Harap segera selesaikan pembayaran agar pesanan dapat diproses.</p>
+
+                    <div class="mt-4 pt-3 border-t border-gray-200 no-print">
+                        <a href="{{ url('/nota/pay/' . $nota->no_nota . '?change_method=1') }}" class="text-xs font-semibold text-gray-500 hover:text-black underline">
+                            Ganti Metode Pembayaran
+                        </a>
+                    </div>
+                    <p class="text-xs text-gray-400 mt-3"><i class="fas fa-info-circle mr-1"></i> Harap segera selesaikan pembayaran agar pesanan dapat diproses.</p>
                 </div>
             @else
-                <!-- Form Pilih Metode Pembayaran ditambahkan class no-print agar dropdown tidak tercetak di kertas fisik -->
+                <!-- Form Pilih Metode Pembayaran -->
                 <div class="no-print">
                     <p class="text-[11px] font-bold text-gray-400 uppercase tracking-wider mb-2">Selesaikan Pembayaran</p>
                     <form id="invoice-payment-form" action="{{ route('nota.proses_bayar', $nota->no_nota) }}" method="POST">
@@ -236,16 +261,48 @@
             <div class="p-5 overflow-y-auto custom-scrollbar flex-1 bg-slate-50">
                 <ul id="paymentOptionsList" class="grid grid-cols-1 sm:grid-cols-2 gap-4">
 
-                    <li class="col-span-full pb-1 text-[11px] font-bold text-gray-400 uppercase tracking-widest border-b border-gray-200">Direct Payment</li>
+                    {{-- 1. KHUSUS ADMIN (CASH / TUNAI) --}}
+                    @if(auth()->check() && (auth()->id() == 4 || optional(auth()->user())->id_pengguna == 4 || strtolower(optional(auth()->user())->role) == 'admin'))
+                        <li class="col-span-full pb-1 text-[11px] font-bold text-emerald-600 uppercase tracking-widest border-b border-gray-200">
+                            Khusus Admin Sancaka
+                        </li>
+                        <li class="payment-option col-span-full cursor-pointer flex items-center p-3 border border-emerald-200 rounded-xl bg-emerald-50 hover:border-emerald-500 hover:shadow-md transition-all group"
+                            data-value="cash" data-label="Cash / Tunai" data-img="https://placehold.co/40x40/10b981/ffffff?text=CASH">
+                            <div class="flex items-center justify-center w-12 h-auto py-1 mr-4 bg-white rounded border border-emerald-100 shadow-sm shrink-0">
+                                <i class="fa-solid fa-money-bill-wave text-emerald-600 text-xl"></i>
+                            </div>
+                            <div class="flex flex-col">
+                                <span class="text-[13px] font-bold text-emerald-900">Cash / Tunai (Bayar Langsung)</span>
+                                <span class="text-[11px] text-emerald-700 mt-0.5">Tandai lunas manual tanpa payment gateway</span>
+                            </div>
+                        </li>
+                    @endif
+
+                    {{-- 2. DIRECT PAYMENT & OTTOPAY --}}
+                    <li class="col-span-full pb-1 text-[11px] font-bold text-gray-400 uppercase tracking-widest border-b border-gray-200">Direct Payment & Gateway</li>
+
                     <li class="payment-option cursor-pointer flex items-center p-3 border border-gray-200 rounded-xl bg-white hover:border-black hover:shadow-md transition-all group" data-value="BCA_QRIS" data-label="BCA QRIS" data-img="https://tokosancaka.com/assets/bca.png">
                         <img src="https://tokosancaka.com/assets/bca.png" class="w-12 h-auto mr-4 object-contain" alt="BCA">
                         <div class="flex flex-col"><span class="text-[13px] font-bold text-black">BCA QRIS</span><span class="text-[11px] text-gray-500">Generate Barcode</span></div>
                     </li>
+
                     <li class="payment-option cursor-pointer flex items-center p-3 border border-gray-200 rounded-xl bg-white hover:border-black hover:shadow-md transition-all group" data-value="DOKU_JOKUL" data-label="DOKU Gateway" data-img="https://tokosancaka.com/public/assets/doku.png">
                         <img src="https://tokosancaka.com/public/assets/doku.png" class="w-12 h-auto mr-4 object-contain" alt="DOKU">
                         <div class="flex flex-col"><span class="text-[13px] font-bold text-black">DOKU Gateway</span><span class="text-[11px] text-gray-500">VA, E-Wallet, CC Lokal</span></div>
                     </li>
 
+                    <li class="payment-option cursor-pointer flex items-center p-3 border border-gray-200 rounded-xl bg-white hover:border-black hover:shadow-md transition-all group"
+                        data-value="OTTOPAY"
+                        data-label="OttoPay Secure Page"
+                        data-img="https://tokosancaka.com/public/assets/ottopay.png">
+                        <img src="https://tokosancaka.com/public/assets/ottopay.png" class="w-12 h-auto mr-4 object-contain" alt="OttoPay" onerror="this.src='https://placehold.co/80x40/00529C/FFFFFF?text=OTTOPAY'">
+                        <div class="flex flex-col">
+                            <span class="text-[13px] font-bold text-black">OTTOPAY</span>
+                            <span class="text-[11px] text-gray-500">QRIS, VA Bank, Kartu</span>
+                        </div>
+                    </li>
+
+                    {{-- 3. DANA ENTERPRISE --}}
                     <li class="col-span-full pt-4 pb-1 text-[11px] font-bold text-gray-400 uppercase tracking-widest border-b border-gray-200">DANA Enterprise</li>
 
                     <li class="payment-option cursor-pointer flex items-center p-3 border border-gray-200 rounded-xl bg-white hover:border-black hover:shadow-md transition-all group" data-value="DANA" data-label="DANA Checkout" data-img="{{ asset('public/assets/dana.webp') }}">
@@ -256,7 +313,9 @@
                         </div>
                     </li>
 
-                    <li class="col-span-full pt-4 pb-1 text-[11px] font-bold text-gray-400 uppercase tracking-widest border-b border-gray-200">Global & Otomatis</li>
+                    {{-- 4. GLOBAL & TRIPAY --}}
+                    <li class="col-span-full pt-4 pb-1 text-[11px] font-bold text-gray-400 uppercase tracking-widest border-b border-gray-200">Global & Otomatis (Tripay)</li>
+
                     <li class="payment-option cursor-pointer flex items-center p-3 border border-gray-200 rounded-xl bg-white hover:border-black hover:shadow-md transition-all group" data-value="PAYPAL" data-label="PayPal" data-img="https://tokosancaka.com/public/assets/paypal.png">
                         <img src="https://tokosancaka.com/public/assets/paypal.png" class="w-12 h-auto mr-4 object-contain" onerror="this.src='https://placehold.co/40x40/EFEFEF/AAAAAA?text=PP'">
                         <div class="flex flex-col"><span class="text-[13px] font-bold text-black">PayPal / CC</span><span class="text-[11px] text-gray-500">Pembayaran USD</span></div>
@@ -265,10 +324,29 @@
                     @if(isset($tripayChannels) && count($tripayChannels) > 0)
                         @foreach($tripayChannels as $channel)
                             @if($channel['active'])
-                            <li class="payment-option cursor-pointer flex items-center p-3 border border-gray-200 rounded-xl bg-white hover:border-black hover:shadow-md transition-all group" data-value="{{ $channel['code'] }}" data-label="{{ $channel['name'] }}" data-img="{{ $channel['icon_url'] }}">
-                                <img src="{{ $channel['icon_url'] }}" class="w-12 h-auto mr-4 object-contain" onerror="this.src='https://placehold.co/40x40/EFEFEF/AAAAAA?text=IMG'">
-                                <div class="flex flex-col"><span class="text-[13px] font-bold text-black">{{ $channel['name'] }}</span></div>
-                            </li>
+                                @php
+                                    $feeFlat = $channel['total_fee']['flat'] ?? 0;
+                                    $feePercent = $channel['total_fee']['percent'] ?? 0;
+                                    if ($feeFlat > 0 && $feePercent > 0) {
+                                        $feeText = 'Rp ' . number_format($feeFlat, 0, ',', '.') . ' + ' . $feePercent . '%';
+                                    } elseif ($feeFlat > 0) {
+                                        $feeText = 'Rp ' . number_format($feeFlat, 0, ',', '.');
+                                    } elseif ($feePercent > 0) {
+                                        $feeText = $feePercent . '%';
+                                    } else {
+                                        $feeText = 'Gratis';
+                                    }
+                                @endphp
+                                <li class="payment-option cursor-pointer flex items-center p-3 border border-gray-200 rounded-xl bg-white hover:border-black hover:shadow-md transition-all group"
+                                    data-value="{{ $channel['code'] }}"
+                                    data-label="{{ $channel['name'] }}"
+                                    data-img="{{ $channel['icon_url'] }}">
+                                    <img src="{{ $channel['icon_url'] }}" class="w-12 h-8 object-contain mr-4" onerror="this.src='https://placehold.co/40x40/EFEFEF/AAAAAA?text=IMG'">
+                                    <div class="flex flex-col">
+                                        <span class="text-[13px] font-bold text-black">{{ $channel['name'] }}</span>
+                                        <span class="text-[11px] text-gray-500 mt-0.5">Admin: <strong class="text-red-600">{{ $feeText }}</strong></span>
+                                    </div>
+                                </li>
                             @endif
                         @endforeach
                     @endif
@@ -279,34 +357,49 @@
 
     <script>
         const correctPin = "{{ $pinRahasia }}";
+        const isAutoUnlocked = {{ $autoUnlock ? 'true' : 'false' }};
+
+        function renderBcaQris() {
+            @if(!$isPaid && $nota->payment_method === 'BCA_QRIS' && !empty($nota->payment_url))
+                const qrContainer = document.getElementById("qrcode");
+                if (qrContainer) {
+                    qrContainer.innerHTML = "";
+                    new QRCode(qrContainer, {
+                        text: "{{ $nota->payment_url }}",
+                        width: 200,
+                        height: 200,
+                        colorDark : "#000000",
+                        colorLight : "#ffffff",
+                        correctLevel : QRCode.CorrectLevel.M
+                    });
+                }
+            @endif
+        }
+
+        function unlockDocument() {
+            const bodyMain = document.getElementById('bodyMain');
+            const mainContent = document.getElementById('mainContentWrapper');
+            bodyMain.classList.remove('overflow-hidden', 'flex', 'items-center', 'justify-center');
+            mainContent.classList.remove('blur-xl', 'opacity-20', 'pointer-events-none', 'select-none');
+            mainContent.classList.add('mx-auto', 'my-8');
+            renderBcaQris();
+        }
 
         function verifyPin() {
             const pinInput = document.getElementById('pinInput');
             const pinError = document.getElementById('pinError');
             const pinModal = document.getElementById('pinValidationModal');
-            const mainContent = document.getElementById('mainContentWrapper');
 
             if (pinInput.value === correctPin) {
-                pinModal.style.opacity = '0';
-                setTimeout(() => {
-                    pinModal.remove();
-                    document.getElementById('bodyMain').classList.remove('overflow-hidden', 'flex', 'items-center', 'justify-center');
-                    mainContent.classList.remove('blur-xl', 'opacity-20', 'pointer-events-none', 'select-none');
-                    mainContent.classList.add('mx-auto', 'my-8');
-
-                    // Render QR Code JIKA ada BCA QRIS
-                    @if(!$isPaid && $nota->payment_method === 'BCA_QRIS' && !empty($nota->payment_url))
-                        new QRCode(document.getElementById("qrcode"), {
-                            text: "{{ $nota->payment_url }}",
-                            width: 200,
-                            height: 200,
-                            colorDark : "#000000",
-                            colorLight : "#ffffff",
-                            correctLevel : QRCode.CorrectLevel.M
-                        });
-                    @endif
-
-                }, 300);
+                if (pinModal) {
+                    pinModal.style.opacity = '0';
+                    setTimeout(() => {
+                        pinModal.remove();
+                        unlockDocument();
+                    }, 300);
+                } else {
+                    unlockDocument();
+                }
             } else {
                 pinError.classList.remove('hidden');
                 pinInput.value = '';
@@ -317,65 +410,65 @@
         }
 
         async function downloadPDF() {
-    const btnPdf = document.getElementById('btnDownloadPdf');
-    const originalText = btnPdf.innerHTML;
+            const btnPdf = document.getElementById('btnDownloadPdf');
+            const originalText = btnPdf.innerHTML;
 
-    btnPdf.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Memproses...';
-    btnPdf.disabled = true;
+            btnPdf.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Memproses...';
+            btnPdf.disabled = true;
 
-    const noPrintElements = document.querySelectorAll('.no-print');
-    noPrintElements.forEach(el => el.style.display = 'none');
+            const noPrintElements = document.querySelectorAll('.no-print');
+            noPrintElements.forEach(el => el.style.display = 'none');
 
-    // 1. Dorong header ke bawah (menggunakan pt-28 agar jarak ekstra aman)
-    const headerInvoice = document.getElementById('headerInvoice');
-    headerInvoice.classList.add('pt-28');
+            const headerInvoice = document.getElementById('headerInvoice');
+            headerInvoice.classList.add('pt-28');
 
-    // 2. KUNCI UTAMA: Beri jeda 200ms agar browser selesai me-render padding baru sebelum di-screenshot
-    await new Promise(resolve => setTimeout(resolve, 200));
+            await new Promise(resolve => setTimeout(resolve, 200));
 
-    const element = document.getElementById('mainContentWrapper');
+            const element = document.getElementById('mainContentWrapper');
 
-    try {
-        const canvas = await html2canvas(element, {
-            scale: 2,
-            useCORS: true,
-            backgroundColor: '#ffffff'
-        });
+            try {
+                const canvas = await html2canvas(element, {
+                    scale: 2,
+                    useCORS: true,
+                    backgroundColor: '#ffffff'
+                });
 
-        const imgData = canvas.toDataURL('image/jpeg', 1.0);
-        const { jsPDF } = window.jspdf;
+                const imgData = canvas.toDataURL('image/jpeg', 1.0);
+                const { jsPDF } = window.jspdf;
 
-        const pdf = new jsPDF('p', 'mm', 'a4');
-        const pdfWidth = pdf.internal.pageSize.getWidth();
-        const pdfHeight = (canvas.height * pdfWidth) / canvas.width;
+                const pdf = new jsPDF('p', 'mm', 'a4');
+                const pdfWidth = pdf.internal.pageSize.getWidth();
+                const pdfHeight = (canvas.height * pdfWidth) / canvas.width;
 
-        pdf.addImage(imgData, 'JPEG', 0, 0, pdfWidth, pdfHeight);
-        pdf.save(`Nota_{{ $nota->no_nota }}.pdf`);
-    } catch (error) {
-        console.error("Error generating PDF", error);
-        alert("Gagal membuat PDF. Pastikan koneksi internet stabil.");
-    } finally {
-        noPrintElements.forEach(el => el.style.display = '');
-
-        // 3. Tarik lagi headernya ke atas setelah PDF selesai dibuat
-        headerInvoice.classList.remove('pt-28');
-
-        btnPdf.innerHTML = originalText;
-        btnPdf.disabled = false;
-    }
-}
+                pdf.addImage(imgData, 'JPEG', 0, 0, pdfWidth, pdfHeight);
+                pdf.save(`Nota_{{ $nota->no_nota }}.pdf`);
+            } catch (error) {
+                console.error("Error generating PDF", error);
+                alert("Gagal membuat PDF. Pastikan koneksi internet stabil.");
+            } finally {
+                noPrintElements.forEach(el => el.style.display = '');
+                headerInvoice.classList.remove('pt-28');
+                btnPdf.innerHTML = originalText;
+                btnPdf.disabled = false;
+            }
+        }
 
         document.addEventListener('DOMContentLoaded', function () {
-            // Setup PIN logic
-            const pinInput = document.getElementById('pinInput');
-            pinInput.focus();
-            pinInput.addEventListener('keypress', function (e) {
-                if (e.key === 'Enter') verifyPin();
-            });
-            pinInput.addEventListener('input', function() {
-                this.value = this.value.replace(/[^0-9]/g, '');
-                if(this.value.length === 4) verifyPin();
-            });
+            if (isAutoUnlocked) {
+                unlockDocument();
+            } else {
+                const pinInput = document.getElementById('pinInput');
+                if (pinInput) {
+                    pinInput.focus();
+                    pinInput.addEventListener('keypress', function (e) {
+                        if (e.key === 'Enter') verifyPin();
+                    });
+                    pinInput.addEventListener('input', function() {
+                        this.value = this.value.replace(/[^0-9]/g, '');
+                        if (this.value.length === 4) verifyPin();
+                    });
+                }
+            }
 
             // Setup Modal Pembayaran Logic
             const paymentModal = document.getElementById('paymentModal');
@@ -389,7 +482,7 @@
             function openPaymentModal() { paymentModal.classList.remove('hidden'); document.body.style.overflow = 'hidden'; }
             function closePaymentModal() { paymentModal.classList.add('hidden'); document.body.style.overflow = 'auto'; }
 
-            if(paymentMethodButton) {
+            if (paymentMethodButton) {
                 paymentMethodButton.addEventListener('click', openPaymentModal);
                 closeModalButton.addEventListener('click', closePaymentModal);
                 paymentModal.addEventListener('click', e => { if (e.target === paymentModal) closePaymentModal(); });

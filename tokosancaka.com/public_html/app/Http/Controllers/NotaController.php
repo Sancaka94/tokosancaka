@@ -6,7 +6,10 @@ use App\Models\Nota;
 use App\Models\NotaItem;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Maatwebsite\Excel\Facades\Excel;
 use App\Exports\NotaExport;
@@ -25,7 +28,7 @@ class NotaController extends Controller
         return view('nota.create', compact('no_nota'));
     }
 
-   public function store(Request $request)
+    public function store(Request $request)
     {
         $request->validate([
             'no_nota'       => 'required|unique:notas',
@@ -142,9 +145,9 @@ class NotaController extends Controller
                         'read_at'      => now(),
                     ]);
 
-                    \Illuminate\Support\Facades\Log::info("Email Nota $nota->no_nota sukses dikirim ke {$request->email_pembeli}");
+                    Log::info("Email Nota $nota->no_nota sukses dikirim ke {$request->email_pembeli}");
                 } catch (\Exception $e) {
-                    \Illuminate\Support\Facades\Log::error('Gagal kirim email invoice: ' . $e->getMessage());
+                    Log::error('Gagal kirim email invoice: ' . $e->getMessage());
                 }
             }
 
@@ -270,18 +273,89 @@ class NotaController extends Controller
     {
         $nota = Nota::with('items')->where('no_nota', $no_nota)->firstOrFail();
 
-        // 1. Ekstraksi 4 angka terakhir untuk PIN
+        // =========================================================================
+        // 1. AUTO-CAPTURE PAYPAL SAAT CUSTOMER REDIRECT BALIK DARI PAYPAL
+        // =========================================================================
+        if ($requestFilledToken = request()->filled('token') && request()->filled('PayerID')) {
+            $this->_captureAndProcessPayPalNota(request()->query('token'), $nota);
+            $nota->refresh();
+        }
+
+        // =========================================================================
+        // 2. AUTO-INQUIRY BCA QRIS SAAT HALAMAN NOTA DIBUKA / DI-REFRESH
+        // =========================================================================
+        if (strtoupper($nota->payment_method ?? '') === 'BCA_QRIS' && !in_array(strtoupper($nota->status ?? ''), ['PAID', 'LUNAS', 'SUCCESS'])) {
+            try {
+                $bcaService = app(\App\Http\Controllers\BcaController::class);
+                $bcaReference = date('Ymd', strtotime($nota->tanggal)) . str_pad($nota->id, 8, '0', STR_PAD_LEFT);
+
+                $inquiry = $bcaService->queryQrisMpm([
+                    'originalPartnerReferenceNo' => $bcaReference,
+                    'originalReferenceNo'        => $nota->shipping_ref ?? $bcaReference,
+                    'merchantId'                 => '123456789',
+                    'terminalId'                 => 'A1234567'
+                ]);
+
+                if (isset($inquiry['latestTransactionStatus']) && $inquiry['latestTransactionStatus'] === '00') {
+                    self::processCallback($nota->no_nota, 'PAID');
+                    $nota->refresh();
+                }
+            } catch (\Exception $e) {
+                Log::error("Gagal inquiry BCA QRIS di Nota: " . $e->getMessage());
+            }
+        }
+
+        // =========================================================================
+        // 3. AUTO-CHECK STATUS OTTOPAY SAAT HALAMAN NOTA DIBUKA / DI-REFRESH
+        // =========================================================================
+        if (strtoupper($nota->payment_method ?? '') === 'OTTOPAY' && !in_array(strtoupper($nota->status ?? ''), ['PAID', 'LUNAS', 'SUCCESS'])) {
+            try {
+                $merchantId = config('services.ottopay.merchant_id');
+                $apiKey     = config('services.ottopay.api_key');
+                $baseUrl    = rtrim(config('services.ottopay.base_url', 'https://dev-secure.ottopay.id'), '/');
+
+                if ($merchantId && $apiKey) {
+                    $ottoOrderId = substr(preg_replace('/[^a-zA-Z0-9\-]/', '', $nota->no_nota), 0, 32);
+                    if (strlen($ottoOrderId) < 7) {
+                        $ottoOrderId = str_pad($ottoOrderId, 7, '0', STR_PAD_LEFT);
+                    }
+
+                    $bodyCheck = ['trxRef' => (string) $ottoOrderId];
+                    $timestamp = (string) time();
+                    $ottoCtrl  = app(\App\Http\Controllers\Api\OttoPayWebhookController::class);
+                    $signature = $ottoCtrl->generateOttoSignature($bodyCheck, $timestamp, $apiKey);
+
+                    $checkRes = Http::withHeaders([
+                        'Timestamp'     => $timestamp,
+                        'Authorization' => 'Basic ' . base64_encode($merchantId),
+                        'Signature'     => $signature,
+                        'Content-Type'  => 'application/json',
+                    ])->timeout(15)->post($baseUrl . '/sp/service/v3.0.0/api/checkstatus', $bodyCheck);
+
+                    $checkData = $checkRes->json();
+
+                    if (($checkData['responseCode'] ?? '') === '00' && ($checkData['transactionStatusCode'] ?? '') === 'S') {
+                        self::processCallback($nota->no_nota, 'PAID');
+                        $nota->refresh();
+                    }
+                }
+            } catch (\Exception $e) {
+                Log::error("Gagal checkstatus OttoPay di Nota: " . $e->getMessage());
+            }
+        }
+
+        // 4. Ekstraksi 4 angka terakhir untuk PIN
         $hpPembeli = preg_replace('/[^0-9]/', '', $nota->no_hp_pembeli);
         $pinRahasia = substr($hpPembeli, -4);
         if (strlen($pinRahasia) < 4) $pinRahasia = str_pad($pinRahasia, 4, '0', STR_PAD_LEFT);
 
-        // 2. Kisi-kisi bintang untuk frontend
+        // 5. Kisi-kisi bintang untuk frontend
         $panjangHp = strlen($hpPembeli);
         $tampilDepan = substr($hpPembeli, 0, 7);
         $jumlahBintang = $panjangHp > 7 ? $panjangHp - 7 : 4;
         $kisiKisiHp = $tampilDepan . str_repeat('*', $jumlahBintang);
 
-        // 3. Ambil data Tripay Channels dari API/Cache (Sama seperti CheckoutController)
+        // 6. Ambil data Tripay Channels dari API/Cache (Sama seperti CheckoutController)
         $currentMode = \App\Models\Api::getValue('TRIPAY_MODE', 'global', 'sandbox');
         $cacheKey = 'tripay_channels_list_' . $currentMode;
 
@@ -294,7 +368,7 @@ class NotaController extends Controller
                 $apiKey  = \App\Models\Api::getValue('TRIPAY_API_KEY', 'sandbox');
             }
             try {
-                $response = \Illuminate\Support\Facades\Http::withToken($apiKey)->timeout(10)->get($baseUrl . '/merchant/payment-channel');
+                $response = Http::withToken($apiKey)->timeout(10)->get($baseUrl . '/merchant/payment-channel');
                 if ($response->successful()) { return $response->json()['data'] ?? []; }
             } catch (\Exception $e) {}
             return [];
@@ -304,13 +378,19 @@ class NotaController extends Controller
     }
 
     /**
-     * FUNGSI BARU: Memproses Pilihan Pembayaran dari Halaman Nota
+     * Memproses Pilihan Pembayaran dari Halaman Nota
      */
     public function prosesBayar(Request $request, $no_nota)
     {
         $request->validate(['payment_method' => 'required|string']);
 
         $nota = Nota::where('no_nota', $no_nota)->firstOrFail();
+
+        // Cegah proses ulang jika nota sudah lunas
+        if (in_array(strtoupper($nota->status ?? ''), ['PAID', 'LUNAS', 'SUCCESS'])) {
+            return redirect()->to(url('/nota/pay/' . $nota->no_nota))
+                ->with('success', 'Nota ini sudah lunas.');
+        }
 
         $gateway = $request->input('payment_method');
 
@@ -324,6 +404,22 @@ class NotaController extends Controller
         // URL KEMBALIAN AGAR DOKU/PAYPAL/TRIPAY BALIK KE HALAMAN NOTA INI
         $returnUrl = url('/nota/pay/' . $nota->no_nota);
 
+        // ====================================================
+        // INTERCEPTOR: KHUSUS METODE CASH (HANYA ADMIN)
+        // ====================================================
+        if (strtolower($gateway) === 'cash') {
+            if (auth()->check() && (auth()->id() == 4 || optional(auth()->user())->id_pengguna == 4 || strtolower(optional(auth()->user())->role) == 'admin')) {
+                $nota->payment_method = 'Cash / Tunai';
+                $nota->save();
+
+                self::processCallback($nota->no_nota, 'PAID');
+
+                return redirect($returnUrl)->with('success', 'Pembayaran tunai berhasil diverifikasi oleh Admin.');
+            } else {
+                return back()->with('error', 'Akses ditolak! Metode Cash hanya dapat digunakan oleh Admin.');
+            }
+        }
+
         try {
             // 1. JIKA PILIH DOKU
             if ($gateway === 'DOKU_JOKUL') {
@@ -331,7 +427,7 @@ class NotaController extends Controller
 
                 $customerData = [
                     'name'  => $nota->nama_pembeli,
-                    'email' => 'customer@tokosancaka.com',
+                    'email' => $nota->email_pembeli ?: 'customer@tokosancaka.com',
                     'phone' => $nota->no_hp_pembeli
                 ];
 
@@ -364,27 +460,30 @@ class NotaController extends Controller
                 if (!empty($bcaResponse) && ($bcaResponse['responseCode'] ?? '') === '2004700') {
                     $paymentUrl = $returnUrl; // Refresh halaman
                     $nota->payment_url = $bcaResponse['qrContent'];
+                } else {
+                    return back()->with('error', 'Gagal membuat QRIS BCA: ' . ($bcaResponse['responseMessage'] ?? 'Unknown Error'));
                 }
             }
             // 3. JIKA PILIH PAYPAL
             elseif ($gateway === 'PAYPAL') {
                 $mode = \App\Models\Api::getValue('PAYPAL_MODE', 'global', 'sandbox');
                 $clientId = \App\Models\Api::getValue('PAYPAL_CLIENT_ID', $mode);
-                $secret = \App\Models\Api::getValue('PAYPAL_SECRET', $mode);
+                $secret = \App\Models\Api::getValue('PAYPAL_SECRET_1', $mode) ?: \App\Models\Api::getValue('PAYPAL_SECRET', $mode);
                 $baseUrl = $mode === 'production' ? 'https://api-m.paypal.com' : 'https://api-m.sandbox.paypal.com';
 
-                $usdAmount = round($totalTagihan / 15000, 2);
+                $usdAmount = max(0.01, round($totalTagihan / 15000, 2));
 
-                $response = \Illuminate\Support\Facades\Http::withBasicAuth($clientId, $secret)
+                $response = Http::withBasicAuth($clientId, $secret)
                     ->asForm()->post($baseUrl . '/v1/oauth2/token', ['grant_type' => 'client_credentials']);
 
                 if ($response->successful()) {
                     $token = $response->json()['access_token'];
-                    $orderRes = \Illuminate\Support\Facades\Http::withToken($token)->post($baseUrl . '/v2/checkout/orders', [
+                    $orderRes = Http::withToken($token)->post($baseUrl . '/v2/checkout/orders', [
                         'intent' => 'CAPTURE',
                         'purchase_units' => [[
                             'reference_id' => $nota->no_nota,
-                            'amount' => ['currency_code' => 'USD', 'value' => (string) $usdAmount]
+                            'custom_id'    => $nota->no_nota,
+                            'amount'       => ['currency_code' => 'USD', 'value' => number_format($usdAmount, 2, '.', '')]
                         ]],
                         'payment_source' => [
                             'paypal' => [
@@ -410,11 +509,217 @@ class NotaController extends Controller
                     return back()->with('error', 'Kredensial PayPal tidak valid atau belum diatur di sistem.');
                 }
             }
-            // 4. JIKA PILIH DANA REGULER BINDING
+            // 4. JIKA PILIH DANA REGULER BINDING (DIRECT API)
             elseif ($gateway === 'DANA') {
-                return redirect()->route('dana.payment.create', $nota->no_nota);
+                Log::info('DANA START for Nota: ' . $nota->no_nota);
+
+                $danaSignature = app(\App\Services\DanaSignatureService::class);
+
+                $danaMode = \App\Models\Api::getValue('dana_production_mode', 'global', '0');
+                $isProduction = ($danaMode == '1');
+
+                if ($isProduction) {
+                    $merchantIdConf = \App\Models\Api::getValue('dana_prod_merchant_id', 'production', env('DANA_PROD_MERCHANT_ID'));
+                    $partnerIdConf  = \App\Models\Api::getValue('dana_prod_client_id', 'production', env('DANA_PROD_CLIENT_ID'));
+                    $baseUrl        = 'https://api.saas.dana.id';
+
+                    config([
+                        'services.dana.merchant_id'   => $merchantIdConf,
+                        'services.dana.x_partner_id'  => $partnerIdConf,
+                        'services.dana.private_key'   => \App\Models\Api::getValue('dana_prod_private_key', 'production', env('DANA_PROD_PRIVATE_KEY')),
+                        'services.dana.client_secret' => \App\Models\Api::getValue('dana_prod_client_secret', 'production', env('DANA_PROD_CLIENT_SECRET')),
+                        'services.dana.base_url'      => $baseUrl,
+                        'services.dana.dana_env'      => 'PRODUCTION'
+                    ]);
+                } else {
+                    $merchantIdConf = \App\Models\Api::getValue('dana_sandbox_merchant_id', 'sandbox', env('DANA_MERCHANT_ID'));
+                    $partnerIdConf  = \App\Models\Api::getValue('dana_sandbox_client_id', 'sandbox', env('DANA_X_PARTNER_ID'));
+                    $baseUrl        = 'https://api.sandbox.dana.id';
+
+                    config([
+                        'services.dana.merchant_id'   => $merchantIdConf,
+                        'services.dana.x_partner_id'  => $partnerIdConf,
+                        'services.dana.private_key'   => \App\Models\Api::getValue('dana_sandbox_private_key', 'sandbox', env('DANA_PRIVATE_KEY')),
+                        'services.dana.client_secret' => \App\Models\Api::getValue('dana_sandbox_client_secret', 'sandbox', env('DANA_CLIENT_SECRET')),
+                        'services.dana.base_url'      => $baseUrl,
+                        'services.dana.dana_env'      => 'SANDBOX'
+                    ]);
+                }
+
+                $timestamp  = \Carbon\Carbon::now('Asia/Jakarta')->format('Y-m-d\TH:i:sP');
+                $expiryTime = \Carbon\Carbon::now('Asia/Jakarta')->addMinutes(30)->format('Y-m-d\TH:i:sP');
+                $amountValue = number_format((float) $totalTagihan, 2, '.', '');
+
+                $user = auth()->user();
+                $userId = $user ? (string) $user->id_pengguna : 'GUEST' . rand(100, 999);
+                $nickname = substr(preg_replace('/[^a-zA-Z0-9 ]/', '', $nota->nama_pembeli ?: 'Customer Sancaka'), 0, 40);
+
+                $bodyArray = [
+                    "partnerReferenceNo" => (string) $nota->no_nota,
+                    "merchantId"         => $merchantIdConf,
+                    "amount"             => [
+                        "value"    => $amountValue,
+                        "currency" => "IDR"
+                    ],
+                    "validUpTo"          => $expiryTime,
+                    "urlParams"          => [
+                        [
+                            "url"        => $returnUrl,
+                            "type"       => "PAY_RETURN",
+                            "isDeeplink" => "N"
+                        ],
+                        [
+                            "url"        => url('/dana/notify'),
+                            "type"       => "NOTIFICATION",
+                            "isDeeplink" => "N"
+                        ]
+                    ],
+                    "additionalInfo"     => [
+                        "mcc"     => "5732",
+                        "envInfo" => [
+                            "sourcePlatform"    => "IPG",
+                            "terminalType"      => "SYSTEM",
+                            "orderTerminalType" => "WEB"
+                        ],
+                        "order"   => [
+                            "orderTitle"        => "Pembayaran Nota " . $nota->no_nota,
+                            "scenario"          => "REDIRECT",
+                            "merchantTransType" => "01",
+                            "buyer"             => [
+                                "externalUserId"   => $userId,
+                                "externalUserType" => "MERCHANT_USER",
+                                "nickname"         => $nickname
+                            ],
+                            "goods"             => [
+                                [
+                                    "name"            => "Pembayaran Nota " . $nota->no_nota,
+                                    "merchantGoodsId" => "ITEM" . preg_replace('/[^a-zA-Z0-9]/', '', $nota->no_nota),
+                                    "description"     => "Pembayaran Tagihan Nota",
+                                    "category"        => "DIGITAL_GOODS",
+                                    "price"           => [
+                                        "value"    => $amountValue,
+                                        "currency" => "IDR"
+                                    ],
+                                    "unit"            => "pcs",
+                                    "quantity"        => "1"
+                                ]
+                            ]
+                        ]
+                    ]
+                ];
+
+                $jsonBody = json_encode($bodyArray, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+
+                $accessToken = $danaSignature->getAccessToken();
+                $path = '/payment-gateway/v1.0/debit/payment-host-to-host.htm';
+                $signature = $danaSignature->generateSignature('POST', $path, $jsonBody, $timestamp);
+
+                $headers = [
+                    'Authorization' => 'Bearer ' . $accessToken,
+                    'X-PARTNER-ID'  => $partnerIdConf,
+                    'X-EXTERNAL-ID' => Str::random(32),
+                    'X-TIMESTAMP'   => $timestamp,
+                    'X-SIGNATURE'   => $signature,
+                    'Content-Type'  => 'application/json',
+                    'CHANNEL-ID'    => '95221',
+                    'ORIGIN'        => url('/'),
+                ];
+
+                $response = Http::withHeaders($headers)
+                    ->withBody($jsonBody, 'application/json')
+                    ->post($baseUrl . $path);
+
+                $result = $response->json();
+                Log::info('DANA Create Payment Result (Nota):', $result ?? []);
+
+                if (isset($result['responseCode']) && $result['responseCode'] == '2005400') {
+                    $redirectUrl = $result['webRedirectUrl'] ?? $result['appLinkUrl'] ?? null;
+                    if ($redirectUrl) {
+                        $paymentUrl = $redirectUrl;
+                    } else {
+                        return back()->with('error', 'Gagal memproses DANA: URL Pembayaran tidak diterbitkan.');
+                    }
+                } else {
+                    $errorCode = $result['responseCode'] ?? 'N/A';
+                    return back()->with('error', 'Gagal dari DANA: ' . ($result['responseMessage'] ?? 'Unknown Error') . ' (Code: ' . $errorCode . ')');
+                }
             }
-            // 5. JIKA PILIH TRIPAY (OVO, DANA, VA MANDIRI, BNI, DLL)
+            // 5. JIKA PILIH OTTOPAY (HOSTED SECURE PAGE v3.0.5)
+            elseif ($gateway === 'OTTOPAY') {
+                Log::info('OTTOPAY START for Nota: ' . $nota->no_nota);
+
+                $merchantId = config('services.ottopay.merchant_id');
+                $apiKey     = config('services.ottopay.api_key');
+                $baseUrl    = rtrim(config('services.ottopay.base_url', 'https://dev-secure.ottopay.id'), '/');
+
+                if (!$merchantId || !$apiKey) {
+                    return back()->with('error', 'Kredensial OttoPay (Merchant ID / API Key) belum diatur di .env.');
+                }
+
+                // Format nomor HP ke 628xxx
+                $cleanPhone = preg_replace('/[^0-9]/', '', (string) $nota->no_hp_pembeli);
+                if (str_starts_with($cleanPhone, '0')) {
+                    $cleanPhone = '62' . substr($cleanPhone, 1);
+                } elseif (!str_starts_with($cleanPhone, '62')) {
+                    $cleanPhone = '6285745808809';
+                }
+
+                // OrderId OttoPay wajib unik & panjang 7 - 32 karakter
+                $ottoOrderId = substr(preg_replace('/[^a-zA-Z0-9\-]/', '', $nota->no_nota), 0, 32);
+                if (strlen($ottoOrderId) < 7) {
+                    $ottoOrderId = str_pad($ottoOrderId, 7, '0', STR_PAD_LEFT);
+                }
+
+                // Pisahkan firstName & lastName
+                $nameParts = explode(' ', trim($nota->nama_pembeli ?: 'Customer Sancaka'), 2);
+                $firstName = $nameParts[0];
+                $lastName  = $nameParts[1] ?? $firstName;
+
+                // Body Request sesuai OttoPay Hosted v3.0.5 Section 1.1
+                $bodyArray = [
+                    'customerDetails' => [
+                        'email'     => $nota->email_pembeli ?: 'customer@tokosancaka.com',
+                        'firstName' => $firstName,
+                        'lastName'  => $lastName,
+                        'phone'     => $cleanPhone,
+                    ],
+                    'expiryDuration' => '1h',
+                    'transactionDetails' => [
+                        'amount'        => (int) round($totalTagihan),
+                        'currency'      => 'IDR',
+                        'merchantName'  => 'SANCAKA EXPRESS 01',
+                        'orderId'       => $ottoOrderId,
+                        'paymentMethod' => 0, // 0 = Show All (QRIS, VA, Card)
+                    ],
+                ];
+
+                $timestamp = (string) time();
+                $ottoCtrl  = app(\App\Http\Controllers\Api\OttoPayWebhookController::class);
+                $signature = $ottoCtrl->generateOttoSignature($bodyArray, $timestamp, $apiKey);
+
+                $headers = [
+                    'Timestamp'     => $timestamp,
+                    'Authorization' => 'Basic ' . base64_encode($merchantId),
+                    'Signature'     => $signature,
+                    'Content-Type'  => 'application/json',
+                ];
+
+                $response = Http::withHeaders($headers)
+                    ->timeout(20)
+                    ->post($baseUrl . '/payment-services/v2.2.0/api/token', $bodyArray);
+
+                $resData = $response->json();
+                Log::info('OTTOPAY Create Payment Response (Nota):', $resData ?? []);
+
+                if (($resData['responseData']['statusCode'] ?? '') === '00' && !empty($resData['responseData']['endpointUrl'])) {
+                    $paymentUrl = $resData['responseData']['endpointUrl'];
+                } else {
+                    $errMsg = $resData['responseDesc']
+                        ?? ($resData['responseData']['statusMessage'] ?? 'Unknown Error dari OttoPay');
+                    return back()->with('error', 'Gagal membuat tagihan OttoPay: ' . $errMsg);
+                }
+            }
+            // 6. JIKA PILIH TRIPAY (OVO, DANA, VA MANDIRI, BNI, DLL)
             else {
                 $mode = \App\Models\Api::getValue('TRIPAY_MODE', 'global', 'sandbox');
                 $apiKey = \App\Models\Api::getValue('TRIPAY_API_KEY', $mode);
@@ -423,19 +728,19 @@ class NotaController extends Controller
                 $baseUrl = $mode === 'production' ? 'https://tripay.co.id/api/transaction/create' : 'https://tripay.co.id/api-sandbox/transaction/create';
 
                 $payload = [
-                    'method' => $gateway,
-                    'merchant_ref' => $nota->no_nota,
-                    'amount' => $totalTagihan,
-                    'customer_name' => $nota->nama_pembeli,
-                    'customer_email' => 'customer+'.\Illuminate\Support\Str::random(5).'@tokosancaka.com',
+                    'method'         => $gateway,
+                    'merchant_ref'   => $nota->no_nota,
+                    'amount'         => $totalTagihan,
+                    'customer_name'  => $nota->nama_pembeli,
+                    'customer_email' => $nota->email_pembeli ?: ('customer+' . Str::random(5) . '@tokosancaka.com'),
                     'customer_phone' => $nota->no_hp_pembeli,
-                    'order_items' => [['sku' => 'NOTA', 'name' => 'Pembayaran Nota ' . $nota->no_nota, 'price' => $totalTagihan, 'quantity' => 1]],
-                    'return_url' => $returnUrl,
-                    'expired_time' => time() + (24 * 60 * 60),
-                    'signature' => hash_hmac('sha256', $merchantCode . $nota->no_nota . $totalTagihan, $privateKey),
+                    'order_items'    => [['sku' => 'NOTA', 'name' => 'Pembayaran Nota ' . $nota->no_nota, 'price' => $totalTagihan, 'quantity' => 1]],
+                    'return_url'     => $returnUrl,
+                    'expired_time'   => time() + (24 * 60 * 60),
+                    'signature'      => hash_hmac('sha256', $merchantCode . $nota->no_nota . $totalTagihan, $privateKey),
                 ];
 
-                $response = \Illuminate\Support\Facades\Http::withHeaders(['Authorization' => 'Bearer ' . $apiKey])->post($baseUrl, $payload);
+                $response = Http::withHeaders(['Authorization' => 'Bearer ' . $apiKey])->post($baseUrl, $payload);
                 $resData = $response->json();
 
                 if (isset($resData['success']) && $resData['success'] === true) {
@@ -455,15 +760,61 @@ class NotaController extends Controller
             }
 
         } catch (\Exception $e) {
-            \Illuminate\Support\Facades\Log::error("Nota Payment Error: " . $e->getMessage());
+            Log::error("Nota Payment Error: " . $e->getMessage());
             return back()->with('error', 'Terjadi kesalahan sistem saat memuat metode pembayaran.');
         }
 
         return back()->with('error', 'Gagal mengarahkan ke halaman pembayaran.');
     }
 
-   /**
-     * FUNGSI BARU: Memproses Callback dari Webhook (DANA, DOKU, Tripay, dll)
+    /**
+     * Auto-Capture PayPal saat customer kembali ke halaman Nota
+     */
+    private function _captureAndProcessPayPalNota(string $paypalOrderId, Nota $nota): void
+    {
+        try {
+            $mode = \App\Models\Api::getValue('PAYPAL_MODE', 'global', 'sandbox');
+            $clientId = \App\Models\Api::getValue('PAYPAL_CLIENT_ID', $mode);
+            $secret = \App\Models\Api::getValue('PAYPAL_SECRET_1', $mode) ?: \App\Models\Api::getValue('PAYPAL_SECRET', $mode);
+            $baseUrl = $mode === 'production' ? 'https://api-m.paypal.com' : 'https://api-m.sandbox.paypal.com';
+
+            $tokenRes = Http::withBasicAuth($clientId, $secret)
+                ->asForm()->post($baseUrl . '/v1/oauth2/token', ['grant_type' => 'client_credentials']);
+
+            if (!$tokenRes->successful()) {
+                Log::error('PayPal Auto-Capture Nota gagal ambil token: ' . $tokenRes->body());
+                return;
+            }
+
+            $token = $tokenRes->json()['access_token'];
+
+            $captureRes = Http::withToken($token)
+                ->withHeaders(['Content-Type' => 'application/json'])
+                ->withBody('{}', 'application/json')
+                ->post($baseUrl . "/v2/checkout/orders/{$paypalOrderId}/capture");
+
+            $data = $captureRes->json();
+
+            if (($data['details'][0]['issue'] ?? '') === 'ORDER_ALREADY_CAPTURED') {
+                $checkRes = Http::withToken($token)->get($baseUrl . "/v2/checkout/orders/{$paypalOrderId}");
+                $data = $checkRes->json();
+            }
+
+            if (($data['status'] ?? '') === 'COMPLETED') {
+                if (strtoupper($nota->payment_method ?? '') !== 'PAYPAL') {
+                    $nota->payment_method = 'PAYPAL';
+                    $nota->save();
+                }
+
+                self::processCallback($nota->no_nota, 'PAID');
+            }
+        } catch (\Exception $e) {
+            Log::error("PayPal Auto-Capture Nota Exception ({$paypalOrderId}): " . $e->getMessage());
+        }
+    }
+
+    /**
+     * Memproses Callback dari Webhook (DANA, DOKU, Tripay, OttoPay, dll)
      */
     public static function processCallback($no_nota, $status)
     {
@@ -471,26 +822,26 @@ class NotaController extends Controller
             if (in_array(strtoupper($status), ['PAID', 'SUCCESS'])) {
 
                 // Gunakan Query Builder langsung agar kebal terhadap batasan $fillable model
-                $affected = \Illuminate\Support\Facades\DB::table('notas')
+                $affected = DB::table('notas')
                     ->where('no_nota', $no_nota)
                     ->update([
-                        'status' => 'PAID',
+                        'status'     => 'PAID',
                         'updated_at' => now()
                     ]);
 
                 if ($affected) {
-                    \Illuminate\Support\Facades\Log::info("✅ [NOTA] DB UPDATE SUKSES: $no_nota menjadi PAID.");
+                    Log::info("✅ [NOTA] DB UPDATE SUKSES: $no_nota menjadi PAID.");
                 } else {
-                    \Illuminate\Support\Facades\Log::warning("⚠️ [NOTA] Webhook memicu fungsi, tapi Nota $no_nota tidak ditemukan di tabel.");
+                    Log::warning("⚠️ [NOTA] Webhook memicu fungsi, tapi Nota $no_nota tidak ditemukan di tabel.");
                 }
             }
         } catch (\Exception $e) {
-            \Illuminate\Support\Facades\Log::error("❌ [NOTA] Gagal memproses callback: " . $e->getMessage());
+            Log::error("❌ [NOTA] Gagal memproses callback: " . $e->getMessage());
         }
     }
 
     /**
-     * FUNGSI BARU: Mengirim ulang / mengirim manual link tagihan nota via Ajax dari daftar tabel
+     * Mengirim ulang / mengirim manual link tagihan nota via Ajax dari daftar tabel
      */
     public function sendEmailInvoiceAjax(Request $request)
     {
@@ -566,9 +917,8 @@ class NotaController extends Controller
             return response()->json(['success' => true, 'message' => 'Tagihan berhasil dikirim ke Email pelanggan.']);
 
         } catch (\Exception $e) {
-            \Illuminate\Support\Facades\Log::error("Gagal kirim tagihan manual via Ajax: " . $e->getMessage());
+            Log::error("Gagal kirim tagihan manual via Ajax: " . $e->getMessage());
             return response()->json(['success' => false, 'message' => $e->getMessage()]);
         }
     }
-
 }
