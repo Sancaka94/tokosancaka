@@ -223,9 +223,7 @@ class AkuntansiController extends Controller
         $jurnals = DB::table('akuntansi_jurnal')
             ->where('kode_toko', $kodeToko)
             ->where('periode', $periode)
-            ->where(function ($q) {
-                $q->whereNull('status')->orWhere('status', 'posted');
-            })
+            
             ->orderByDesc('tanggal')
             ->orderByDesc('id')
             ->get();
@@ -320,9 +318,6 @@ class AkuntansiController extends Controller
             ->join('akuntansi_jurnal as j', 'j.id', '=', 'd.jurnal_id')
             ->where('j.kode_toko', $kodeToko)
             ->where('j.periode', $periode)
-            ->where(function ($q) {
-                $q->whereNull('j.status')->orWhere('j.status', 'posted');
-            })
             ->where('d.kode_akun', $kodeAkun)
             ->orderBy('j.tanggal')
             ->orderBy('j.id')
@@ -376,10 +371,7 @@ class AkuntansiController extends Controller
             ->leftJoin('akuntansi_jurnal as j', function ($join) use ($kodeToko, $periode) {
                 $join->on('j.id', '=', 'd.jurnal_id')
                     ->where('j.kode_toko', '=', $kodeToko)
-                    ->where('j.periode', '=', $periode)
-                    ->where(function ($q) {
-                        $q->whereNull('j.status')->orWhere('j.status', 'posted');
-                    });
+                    ->where('j.periode', '=', $periode);
             })
             ->where('a.kode_toko', $kodeToko)
             ->whereIn('a.kategori', ['PENDAPATAN', 'BEBAN'])
@@ -471,10 +463,7 @@ class AkuntansiController extends Controller
             ->leftJoin('akuntansi_jurnal as j', function ($join) use ($kodeToko, $periode) {
                 $join->on('j.id', '=', 'd.jurnal_id')
                     ->where('j.kode_toko', '=', $kodeToko)
-                    ->where('j.periode', '=', $periode)
-                    ->where(function ($q) {
-                        $q->whereNull('j.status')->orWhere('j.status', 'posted');
-                    });
+                    ->where('j.periode', '=', $periode);
             })
             ->where('a.kode_toko', $kodeToko)
             ->groupBy('a.kode_akun', 'a.nama_akun', 'a.kategori', 'a.saldo_normal', 'a.saldo_awal')

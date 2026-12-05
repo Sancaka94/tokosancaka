@@ -4,6 +4,7 @@ namespace App\Services;
 
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Schema;
 
 class ErpAkuntansiJournalService
 {
@@ -225,27 +226,18 @@ class ErpAkuntansiJournalService
                 }
 
                 $kodeToko = (string) $order->user_id;
-                $latestSale = DB::table('akuntansi_journal')
+                $latestSale = DB::table('akuntansi_jurnal')
                     ->where('kode_toko', $kodeToko)
-                    ->where('source_type', 'POS')
-                    ->where('source_id', (string) $orderId)
-                    ->orderByDesc('revision')
+                    ->where('ref_kode', 'POS-' . $orderId)
+                    ->where('sumber_modul', 'POS')
+                    ->orderByDesc('id')
                     ->first();
 
-                if ($latestSale && $latestSale->status === 'posted') {
-                    DB::table('orders')->where('id', $orderId)->update([
-                        'journal_status' => 'posted',
-                        'journal_id' => $latestSale->id,
-                        'journal_revision' => (int) $latestSale->revision,
-                        'journal_error' => null,
-                        'posted_at' => $latestSale->posted_at ?? now(),
-                        'updated_at' => now(),
-                    ]);
-
+                if ($latestSale) {
                     return [
                         'success' => true,
                         'jurnal_id' => (int) $latestSale->id,
-                        'revision' => (int) $latestSale->revision,
+                        'revision' => 1,
                         'message' => 'Jurnal POS sudah ada; order disinkronkan ulang (idempoten).',
                         'idempotent' => true,
                     ];
@@ -294,7 +286,7 @@ class ErpAkuntansiJournalService
 
                 $revenueTaxable = round($taxableNet - $ppn, 2);
                 $revenueNonTaxable = round($nonTaxableNet, 2);
-                $revision = max((int) ($order->journal_revision ?? 0), (int) ($latestSale?->revision ?? 0)) + 1;
+                $revision = 1;
 
                 $tanggal = $order->created_at
                     ? date('Y-m-d', strtotime((string) $order->created_at))
@@ -398,11 +390,6 @@ class ErpAkuntansiJournalService
                 $jurnalId = $this->insertJournalInternal($header, $lines, $meta);
 
                 DB::table('orders')->where('id', $orderId)->update([
-                    'journal_status' => 'posted',
-                    'journal_id' => $jurnalId,
-                    'journal_revision' => $revision,
-                    'journal_error' => null,
-                    'posted_at' => now(),
                     'updated_at' => now(),
                 ]);
 
@@ -427,8 +414,6 @@ class ErpAkuntansiJournalService
 
             try {
                 DB::table('orders')->where('id', $orderId)->update([
-                    'journal_status' => 'failed',
-                    'journal_error' => $e->getMessage(),
                     'updated_at' => now(),
                 ]);
             } catch (\Throwable $ignored) {
@@ -449,6 +434,14 @@ class ErpAkuntansiJournalService
      */
     public function reversePosSale(int $orderId, string $reason = 'Pembatalan transaksi POS'): array
     {
+        if (!Schema::hasColumn('akuntansi_jurnal', 'status')) {
+            return [
+                'success' => false,
+                'message' => 'Pembatalan jurnal belum didukung pada skema database yang aktif.',
+                'idempotent' => false,
+            ];
+        }
+
         try {
             return DB::transaction(function () use ($orderId, $reason) {
                 $order = DB::table('orders')->where('id', $orderId)->first();
@@ -457,7 +450,7 @@ class ErpAkuntansiJournalService
                 }
 
                 $kodeToko = (string) $order->user_id;
-                $sale = DB::table('akuntansi_journal')
+                $sale = DB::table('akuntansi_jurnal')
                     ->where('kode_toko', $kodeToko)
                     ->where('source_type', 'POS')
                     ->where('source_id', (string) $orderId)
@@ -505,8 +498,7 @@ class ErpAkuntansiJournalService
 
                 $reversalId = $this->insertJournalInternal($header, $reversalLines, $meta);
 
-                DB::table('akuntansi_journal')->where('id', $sale->id)->update([
-                    'status' => 'reversed',
+                DB::table('akuntansi_jurnal')->where('id', $sale->id)->update([
                     'updated_at' => now(),
                 ]);
 
@@ -623,14 +615,6 @@ class ErpAkuntansiJournalService
             'keterangan' => $header['keterangan'] ?? 'Posting Otomatis POS',
             'total_debit' => $totalDebit,
             'total_kredit' => $totalKredit,
-            'source_type' => $meta['source_type'] ?? null,
-            'source_id' => $meta['source_id'] ?? null,
-            'revision' => (int) ($meta['revision'] ?? 0),
-            'status' => $meta['status'] ?? 'posted',
-            'reverses_journal_id' => $meta['reverses_journal_id'] ?? null,
-            'posted_by' => $meta['posted_by'] ?? null,
-            'posted_at' => $meta['posted_at'] ?? now(),
-            'correlation_id' => $meta['correlation_id'] ?? null,
             'created_at' => now(),
             'updated_at' => now(),
         ]);
@@ -669,6 +653,10 @@ class ErpAkuntansiJournalService
         ?array $before,
         ?string $reason = null
     ): void {
+        if (!Schema::hasTable('akuntansi_journal_audit')) {
+            return;
+        }
+
         $payload = [
             'header' => $header,
             'lines' => $lines,

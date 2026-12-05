@@ -89,11 +89,17 @@ Route::middleware('auth:sanctum')->group(function () {
     // ==========================================
     // MODULE: POS / KASIR OFFLINE
     // ==========================================
+    // Kompatibilitas: POS lama memakai /auth/users, sekarang diarahkan ke POS users
+    Route::get('/auth/users', [PosApiController::class, 'getUsers']);
+
     Route::prefix('pos')->group(function () {
         Route::get('/products', [PosApiController::class, 'getProducts']);
         Route::post('/checkout', [PosApiController::class, 'processTransaction']);
         Route::post('/journal/sync', [PosApiController::class, 'syncPosJournals']);
         Route::get('/history', [PosApiController::class, 'getHistory']);
+        Route::get('/users', [PosApiController::class, 'getUsers']);
+        Route::get('/expenses', [PosApiController::class, 'getExpenses']);
+        Route::post('/expenses', [PosApiController::class, 'syncExpenses']);
 
         Route::get('/report', [PosApiController::class, 'getReport']);
 

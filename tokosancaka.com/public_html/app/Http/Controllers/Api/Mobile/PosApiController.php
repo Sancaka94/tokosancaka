@@ -254,7 +254,6 @@ class PosApiController extends Controller
             $orders = Order::where('user_id', $storeId)
                 ->where('shipping_method', 'Di Tempat (POS)')
                 ->where('status', 'paid')
-                ->whereIn('journal_status', ['none', 'failed'])
                 ->orderBy('id')
                 ->limit(100)
                 ->get();
@@ -282,9 +281,13 @@ class PosApiController extends Controller
             }
 
             $storeId = $user->parent_id ?? $user->id_pengguna ?? $user->id;
+            $userId = $user->id_pengguna ?? $user->id;
 
             $history = Order::with(['items.product'])
-                ->where('user_id', $storeId)
+                ->where(function ($q) use ($storeId, $userId) {
+                    $q->where('user_id', $storeId)
+                        ->orWhere('user_id', $userId);
+                })
                 ->where('shipping_method', 'Di Tempat (POS)')
                 ->orderBy('created_at', 'desc')
                 ->get();
@@ -315,6 +318,187 @@ class PosApiController extends Controller
 
             return response()->json(['success' => true, 'data' => $history]);
         } catch (\Throwable $e) {
+            return response()->json(['success' => false, 'message' => 'Error: ' . $e->getMessage()], 500);
+        }
+    }
+
+    /**
+     * Daftar user/akses POS untuk sync offline (login PIN offline).
+     * GET /api/mobile/pos/users
+     */
+    public function getUsers(Request $request)
+    {
+        try {
+            $user = Auth::user() ?? auth('sanctum')->user();
+            if (!$user) {
+                return response()->json(['success' => false, 'message' => 'Unauthorized'], 401);
+            }
+
+            $storeId = $user->parent_id ?? $user->id_pengguna ?? $user->id;
+            $users = \App\Models\Pengguna::where(function ($q) use ($user, $storeId) {
+                $q->where('id_pengguna', $user->id_pengguna ?? $user->id)
+                    ->orWhere('parent_id', $storeId);
+            })
+                ->where(function ($q) {
+                    $q->whereNull('status')->orWhere('status', '!=', 'Nonaktif');
+                })
+                ->get([
+                    'id_pengguna',
+                    'parent_id',
+                    'nama_lengkap',
+                    'email',
+                    'no_wa',
+                    'password_hash',
+                    'pin',
+                    'role',
+                    'status',
+                    'store_name',
+                    'created_at',
+                ]);
+
+            $data = $users->map(function ($u) use ($user) {
+                return [
+                    'id_pengguna' => (int) $u->id_pengguna,
+                    'email' => $u->email,
+                    'no_wa' => $u->no_wa,
+                    'password_hash' => $u->password_hash,
+                    'pin_hash' => $u->pin,
+                    'role' => $u->role,
+                    'status' => $u->status,
+                    'store_id' => $u->parent_id ?: ($u->id_pengguna ?? $user->id),
+                    'store_name' => $u->store_name ?: ($user->store_name ?? ''),
+                    'created_at' => $u->created_at,
+                ];
+            })->values();
+
+            return response()->json(['success' => true, 'data' => $data]);
+        } catch (\Throwable $e) {
+            Log::error('[POS_API] Gagal ambil user POS', [
+                'message' => $e->getMessage(),
+            ]);
+            return response()->json(['success' => false, 'message' => 'Error: ' . $e->getMessage()], 500);
+        }
+    }
+
+    /**
+     * Daftar pengeluaran POS (sync dua arah dengan SQLite lokal).
+     * GET /api/mobile/pos/expenses
+     */
+    public function getExpenses(Request $request)
+    {
+        try {
+            $user = Auth::user() ?? auth('sanctum')->user();
+            if (!$user) {
+                return response()->json(['success' => false, 'message' => 'Unauthorized'], 401);
+            }
+
+            $kodeToko = (string) ($user->parent_id ?? $user->id_pengguna ?? $user->id);
+            $rows = DB::table('pos_expenses')
+                ->where('kode_toko', $kodeToko)
+                ->orderByDesc('created_at')
+                ->get();
+
+            $data = $rows->map(function ($row) {
+                return [
+                    'id' => (int) $row->client_id,
+                    'expense_type' => $row->expense_type,
+                    'description' => $row->description,
+                    'amount' => (float) $row->amount,
+                    'kasir_name' => $row->kasir_name,
+                    'category' => $row->category,
+                    'receipt_url' => $row->receipt_url,
+                    'status' => $row->status,
+                    'created_at' => date('c', strtotime($row->created_at)),
+                    'notes' => $row->notes,
+                    'synced' => 1,
+                    'source' => 'server',
+                ];
+            })->values();
+
+            return response()->json(['success' => true, 'data' => $data]);
+        } catch (\Throwable $e) {
+            Log::error('[POS_API] Gagal ambil pengeluaran', [
+                'message' => $e->getMessage(),
+            ]);
+            return response()->json(['success' => false, 'message' => 'Error: ' . $e->getMessage()], 500);
+        }
+    }
+
+    /**
+     * Simpan/upsert satu pengeluaran POS dari antrean SQLite.
+     * POST /api/mobile/pos/expenses
+     */
+    public function syncExpenses(Request $request)
+    {
+        try {
+            $validated = $request->validate([
+                'id' => 'required|integer|min:1',
+                'expense_type' => 'nullable|string|max:64',
+                'description' => 'required|string',
+                'amount' => 'required|numeric',
+                'kasir_name' => 'nullable|string|max:120',
+                'category' => 'nullable|string|max:64',
+                'receipt_url' => 'nullable|string|max:500',
+                'status' => 'nullable|string|max:16',
+                'created_at' => 'nullable|date',
+                'notes' => 'nullable|string',
+            ]);
+
+            $user = Auth::user() ?? auth('sanctum')->user();
+            if (!$user) {
+                return response()->json(['success' => false, 'message' => 'Unauthorized'], 401);
+            }
+
+            $kodeToko = (string) ($user->parent_id ?? $user->id_pengguna ?? $user->id);
+            $clientId = (string) $validated['id'];
+            $createdAt = date('Y-m-d H:i:s', strtotime($validated['created_at'] ?? now()));
+            $payload = [
+                'kode_toko' => $kodeToko,
+                'client_id' => $clientId,
+                'expense_type' => $validated['expense_type'] ?? 'operasional',
+                'description' => $validated['description'],
+                'amount' => (float) $validated['amount'],
+                'kasir_name' => $validated['kasir_name'] ?? 'Kasir',
+                'category' => $validated['category'] ?? ($validated['expense_type'] ?? 'operasional'),
+                'receipt_url' => $validated['receipt_url'] ?? '',
+                'status' => $validated['status'] ?? 'paid',
+                'notes' => $validated['notes'] ?? '',
+                'created_at' => $createdAt,
+                'updated_at' => now(),
+            ];
+
+            $existing = DB::table('pos_expenses')
+                ->where('kode_toko', $kodeToko)
+                ->where('client_id', $clientId)
+                ->first();
+
+            if ($existing) {
+                DB::table('pos_expenses')->where('id', $existing->id)->update($payload);
+            } else {
+                DB::table('pos_expenses')->insert($payload);
+            }
+
+            return response()->json([
+                'success' => true,
+                'data' => [
+                    'id' => (int) $clientId,
+                    'expense_type' => $payload['expense_type'],
+                    'description' => $payload['description'],
+                    'amount' => $payload['amount'],
+                    'kasir_name' => $payload['kasir_name'],
+                    'category' => $payload['category'],
+                    'receipt_url' => $payload['receipt_url'],
+                    'status' => $payload['status'],
+                    'created_at' => $createdAt,
+                    'notes' => $payload['notes'],
+                    'synced' => 1,
+                    'source' => 'server',
+                ],
+            ]);
+        } catch (\Throwable $e) {
+            Log::error('[POS_API] Gagal sinkron pengeluaran', [
+                'message' => $e->getMessage(),
+            ]);
             return response()->json(['success' => false, 'message' => 'Error: ' . $e->getMessage()], 500);
         }
     }
