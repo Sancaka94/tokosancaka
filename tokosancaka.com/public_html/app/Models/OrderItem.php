@@ -36,7 +36,12 @@ class OrderItem extends Model
         'product_variant_id', // Foreign key ke tabel 'product_variants' (BISA NULL)
         'quantity',           // Jumlah item
         'price',              // Harga satuan item pada saat checkout
-        // Tambahkan kolom lain yang relevan jika ada (misal: 'item_name', 'discount')
+        'cost_price',         // Snapshot biaya modal saat checkout
+        'taxable',            // Apakah item kena PPN
+        'ppn_amount',         // Snapshot PPN item
+        'net_amount',         // Nilai neto item setelah diskon
+        'discount_allocated', // Alokasi diskon order ke item
+        // Tambahkan kolom lain yang relevan jika ada (misal 'item_name', 'discount')
     ];
 
     /**

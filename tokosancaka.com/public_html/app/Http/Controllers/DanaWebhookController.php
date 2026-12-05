@@ -655,6 +655,15 @@ class DanaWebhookController extends Controller
                                     $posOrder->save();
                                     
                                     Log::info("✅ TRANSAKSI POS BERHASIL: Status $orderId telah diubah menjadi PAID.");
+
+                                    $journalResult = app(\App\Services\ErpAkuntansiJournalService::class)->postPosSale($posOrder->id);
+                                    Log::info('💾 LOG POS QRIS: Jurnal auto-post', [
+                                        'order' => $orderId,
+                                        'success' => $journalResult['success'] ?? false,
+                                        'jurnal_id' => $journalResult['jurnal_id'] ?? null,
+                                        'message' => $journalResult['message'] ?? null,
+                                    ]);
+
                                     $this->sendExpoPaymentNotification($orderId);
                                 } else {
                                     Log::info("⚠️ Transaksi POS $orderId sudah diproses menjadi PAID sebelumnya.");

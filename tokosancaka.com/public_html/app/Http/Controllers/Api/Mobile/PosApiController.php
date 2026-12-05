@@ -12,6 +12,8 @@ use App\Models\User;
 use App\Models\ShiftKas;
 use App\Models\ShiftFlow;
 use App\Services\DanaSignatureService;
+use App\Services\PosAccountingCalculator;
+use App\Services\ErpAkuntansiJournalService;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Log;
@@ -99,6 +101,29 @@ class PosApiController extends Controller
             $discountAmount = max(0, min((float) ($request->discount_amount ?? 0), $calculatedSubtotal));
             $grandTotal     = max(0, $calculatedSubtotal - $discountAmount);
 
+            // Snapshot pajak/HPP per item agar jurnal otomatis tidak menebak nilai saat posting.
+            $productIds = collect($request->items)->pluck('id')->unique()->values();
+            $products = Product::whereIn('id', $productIds)->get()->keyBy('id');
+
+            $calcItems = collect($request->items)->map(function ($item) use ($products) {
+                $product = $products->get((int) $item['id']);
+                $cost = $product ? (float) ($product->modal ?? $product->harga_beli ?? 0) : 0;
+
+                return [
+                    'id' => (int) $item['id'],
+                    'qty' => (int) $item['qty'],
+                    'price' => (float) $item['price'],
+                    'taxable' => filter_var($item['taxable'] ?? true, FILTER_VALIDATE_BOOLEAN),
+                    'cost_price' => $cost,
+                ];
+            })->all();
+
+            $posCalc = app(PosAccountingCalculator::class)->calculate(
+                $calcItems,
+                $calculatedSubtotal,
+                $discountAmount
+            );
+
             $customerName = trim((string) ($request->customer_name ?? ''));
             if ($customerName === '') {
                 $customerName = 'Pelanggan Umum';
@@ -130,18 +155,28 @@ class PosApiController extends Controller
                 'payment_method'   => $request->payment_method,
                 'status'           => $status,
                 'type'             => 'pos',
+                'tax_amount'       => $posCalc['ppn'],
+                'ppn_amount'       => $posCalc['ppn'],
+                'cost_total'       => $posCalc['cost_total'],
+                'journal_status'   => 'none',
+                'journal_revision' => 0,
             ]);
 
-            foreach ($request->items as $item) {
+            foreach ($posCalc['items'] as $snapshot) {
                 OrderItem::create([
-                    'order_id'   => $order->id,
-                    'product_id' => $item['id'],
-                    'quantity'   => $item['qty'],
-                    'price'      => $item['price'],
+                    'order_id'            => $order->id,
+                    'product_id'          => $snapshot['id'],
+                    'quantity'            => $snapshot['qty'],
+                    'price'               => $snapshot['price'],
+                    'cost_price'          => $snapshot['cost_price'],
+                    'taxable'             => $snapshot['taxable'],
+                    'ppn_amount'          => $snapshot['ppn_amount'],
+                    'net_amount'          => $snapshot['net_amount'],
+                    'discount_allocated'  => $snapshot['discount_allocated'],
                 ]);
 
                 // Kurangi stok produk secara langsung
-                Product::where('id', $item['id'])->decrement('stock', $item['qty']);
+                Product::where('id', $snapshot['id'])->decrement('stock', $snapshot['qty']);
             }
 
             // Sinkronkan statistik pelanggan jika bukan "Pelanggan Umum" & terdaftar di pos_customers
@@ -174,6 +209,14 @@ class PosApiController extends Controller
 
             DB::commit();
 
+            $journalResult = [
+                'success' => false,
+                'message' => 'Jurnal POS akan diposting saat pembayaran terkonfirmasi.',
+            ];
+            if (!$isQris) {
+                $journalResult = app(ErpAkuntansiJournalService::class)->postPosSale($order->id);
+            }
+
             return response()->json([
                 'success' => true,
                 'message' => $isQris ? 'Menunggu Pembayaran QRIS DANA' : 'Transaksi berhasil!',
@@ -185,11 +228,48 @@ class PosApiController extends Controller
                     'discount_amount' => $discountAmount,
                     'total'           => $grandTotal,
                     'payment_url'     => $paymentUrl,
+                    'journal_status'  => $isQris ? 'pending' : ($journalResult['success'] ? 'posted' : 'failed'),
+                    'journal_message' => $journalResult['message'] ?? null,
                 ],
             ]);
         } catch (\Throwable $e) {
             DB::rollBack();
             return response()->json(['success' => false, 'message' => 'Gagal: ' . $e->getMessage()], 500);
+        }
+    }
+
+    /**
+     * Mencoba posting jurnal POS yang belum terposting / gagal (retry).
+     * POST /api/mobile/pos/journal/sync
+     */
+    public function syncPosJournals(Request $request)
+    {
+        try {
+            $user = Auth::user() ?? auth('sanctum')->user();
+            if (!$user) {
+                return response()->json(['success' => false, 'message' => 'Unauthorized'], 401);
+            }
+
+            $storeId = $user->parent_id ?? $user->id_pengguna ?? $user->id;
+            $orders = Order::where('user_id', $storeId)
+                ->where('shipping_method', 'Di Tempat (POS)')
+                ->where('status', 'paid')
+                ->whereIn('journal_status', ['none', 'failed'])
+                ->orderBy('id')
+                ->limit(100)
+                ->get();
+
+            $results = $orders->map(fn ($order) => app(ErpAkuntansiJournalService::class)->postPosSale($order->id))->values();
+
+            return response()->json([
+                'success' => true,
+                'processed' => $results->count(),
+                'posted' => $results->where('success', true)->count(),
+                'failed' => $results->where('success', false)->count(),
+                'results' => $results,
+            ]);
+        } catch (\Throwable $e) {
+            return response()->json(['success' => false, 'message' => $e->getMessage()], 500);
         }
     }
 

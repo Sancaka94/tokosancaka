@@ -36,10 +36,12 @@ use App\Http\Controllers\Api\Mobile\PesananAutokirimMobileController; // <-- TAM
 use App\Http\Controllers\Api\Mobile\KomisiMobileController;
 use App\Http\Controllers\Api\Mobile\PenggunaController;
 use App\Http\Controllers\Api\Mobile\PosApiController;
+use App\Http\Controllers\Api\Mobile\StockApiController;
 use App\Http\Controllers\Api\Mobile\UserUpgradeController;
 use App\Http\Controllers\Api\Mobile\KaryawanApiController;
 use App\Http\Controllers\Api\ErpController;
 use App\Http\Controllers\Api\AkuntansiController;
+use App\Http\Controllers\Api\Mobile\PosStockController;
 
 
 Route::post('/log-frontend', [ApiMapboxController::class, 'log_frontend']);
@@ -90,6 +92,7 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::prefix('pos')->group(function () {
         Route::get('/products', [PosApiController::class, 'getProducts']);
         Route::post('/checkout', [PosApiController::class, 'processTransaction']);
+        Route::post('/journal/sync', [PosApiController::class, 'syncPosJournals']);
         Route::get('/history', [PosApiController::class, 'getHistory']);
 
         Route::get('/report', [PosApiController::class, 'getReport']);
@@ -99,6 +102,15 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::put('/products/{id}', [PosApiController::class, 'updateProduct']); // Edit
         Route::delete('/products/{id}', [PosApiController::class, 'destroyProduct']); // Hapus Satuan
         Route::post('/products/bulk-delete', [PosApiController::class, 'bulkDestroyProducts']); // Hapus Massal
+
+        // --- MANAJEMEN STOK LENGKAP (produk + pergerakan + supplier/tanggal order) ---
+        Route::get('/stock', [PosStockController::class, 'index']);
+        Route::get('/stock/products', [PosStockController::class, 'products']);
+        Route::post('/stock/products', [PosStockController::class, 'storeProduct']);
+        Route::put('/stock/products/{id}', [PosStockController::class, 'updateProduct']);
+        Route::delete('/stock/products/{id}', [PosStockController::class, 'destroyProduct']);
+        Route::get('/stock/movements', [PosStockController::class, 'movements']);
+        Route::post('/stock/movements', [PosStockController::class, 'storeMovement']);
 
         // --- ROUTE CRUD KATEGORI PRODUK POS (app/pos/category.tsx) ---
         Route::get('/categories', [PosApiController::class, 'getCategories']);
