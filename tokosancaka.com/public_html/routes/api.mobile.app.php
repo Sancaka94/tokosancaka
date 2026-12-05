@@ -38,6 +38,9 @@ use App\Http\Controllers\Api\Mobile\PenggunaController;
 use App\Http\Controllers\Api\Mobile\PosApiController;
 use App\Http\Controllers\Api\Mobile\UserUpgradeController;
 use App\Http\Controllers\Api\Mobile\KaryawanApiController;
+use App\Http\Controllers\Api\ErpController;
+use App\Http\Controllers\Api\AkuntansiController;
+
 
 Route::post('/log-frontend', [ApiMapboxController::class, 'log_frontend']);
 
@@ -134,7 +137,40 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::delete('/{id}', [KaryawanApiController::class, 'destroy']);
     });
 
-});
+    // ==========================================
+    // MODULE: ERP ENTERPRISE (BKL, RINCIAN DAGANG, SUMMARY, SYNC)
+    // URL Otomatis: /api/mobile/erp/...
+    // ==========================================
+    Route::prefix('erp')->group(function () {
+        Route::get('/summary', [ErpController::class, 'summary']);
+        Route::post('/sync-batch', [ErpController::class, 'syncBatch']);
+
+        // Bank Keluar Lainnya (BKL)
+        Route::get('/bkl', [ErpController::class, 'indexBkl']);
+        Route::post('/bkl', [ErpController::class, 'storeBkl']);
+        Route::put('/bkl/{id}', [ErpController::class, 'updateBkl']);
+        Route::delete('/bkl/{id}', [ErpController::class, 'destroyBkl']);
+
+        // Rincian Dagang (Pembelian, Retur, Penjualan Kasir, Persediaan)
+        Route::get('/rincian-dagang', [ErpController::class, 'indexRincianDagang']);
+        Route::post('/rincian-dagang', [ErpController::class, 'storeRincianDagang']);
+    });
+
+    // ==========================================
+    // MODULE: AKUNTANSI SAK EMKM (COA, JURNAL, BUKU BESAR, LABA RUGI, NERACA)
+    // URL Otomatis: /api/mobile/akuntansi/...
+    // ==========================================
+    Route::prefix('akuntansi')->group(function () {
+        Route::get('/akun', [AkuntansiController::class, 'indexAkun']);
+        Route::get('/jurnal', [AkuntansiController::class, 'indexJurnal']);
+        Route::post('/jurnal', [AkuntansiController::class, 'storeJurnal']);
+        Route::get('/buku-besar', [AkuntansiController::class, 'bukuBesar']);
+        Route::get('/laba-rugi', [AkuntansiController::class, 'labaRugi']);
+        Route::get('/neraca', [AkuntansiController::class, 'neraca']);
+        Route::post('/sync', [AkuntansiController::class, 'syncFromPos']);
+    });
+
+}); // <-- Penutup Route::middleware('auth:sanctum') yang sudah ada
 
 /*
 | API ROUTES KHUSUS APLIKASI MOBILE SANCAKA EXPRESS (EXPO)
